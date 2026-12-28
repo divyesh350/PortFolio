@@ -52,3 +52,21 @@ next-env.d.ts
 **/__pycache__/
 .pytest_cache/
 *.pyc
+
+# JARVIS Core ML artifacts (weights & checkpoints stay outside Git)
+/ml/artifacts/
+/ml/checkpoints/
+/ml/models/
+/ml/outputs/
+/ml/cache/
+/ml/datasets/generated_raw/
+/ml/model_registry/downloads/
+/ml/**/.ipynb_checkpoints/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.adapter
+/ml/llama.cpp/

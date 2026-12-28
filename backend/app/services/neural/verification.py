@@ -288,47 +288,64 @@ def needs_live_search(prompt: str) -> bool:
     )
 
 
+_HONEST_UNAVAILABLE_RE = re.compile(
+    r"\b(?:not\s+configured|unavailable|not\s+retrieved|couldn'?t\s+(?:retrieve|reach|fetch|check)"
+    r"|failed\s+to\s+(?:retrieve|fetch|check)|no\s+api\s+key|missing\s+key)\b",
+    re.I,
+)
+
+
 def rewrite_unsubstantiated_retrieval_claims(
     reply: str,
     *,
     tool_receipts: dict[str, Any],
 ) -> str:
-    """If reply claims calendar/places/firecrawl/vault/life_os retrieval without a matching ok receipt, replace that claim."""
+    """Guard affirmative retrieval claims against matching provider-verified ok receipts.
+
+    Evaluates per provider clause so an honest unavailable notice for one provider
+    does not bypass verification for another provider claimed affirmatively.
+    """
     rewritten = reply
-    checks = (
+    checks: tuple[tuple[str, tuple[str, ...], tuple[str, ...] | None, str], ...] = (
         (
             r"\b(?:calendar|workspace_read|today'?s events?)\b",
             ("workspace_read", "workspace", "calendar"),
+            None,
             "Calendar was not retrieved.",
         ),
         (
             r"\b(?:google places|places lookup|formatted address)\b",
             ("research", "places", "google_places"),
+            ("google_places",),
             "Places was not retrieved.",
         ),
         (
             r"\b(?:firecrawl|scraped the (?:url|page)|fetched the url)\b",
             ("research", "scrape_website", "firecrawl"),
+            ("firecrawl",),
             "The URL was not retrieved.",
         ),
         (
             r"\b(?:vault|obsidian note|obsidian_read_note|obsidian_search_vault)\b",
             ("obsidian_read_note", "obsidian_search_vault", "rag", "obsidian"),
+            None,
             "The vault note was not retrieved.",
         ),
         (
             r"\b(?:life os|life_os_read)\b",
             ("life_os", "life_os_read"),
+            None,
             "Life OS was not retrieved.",
         ),
         (
             r"\b(?:gmail|inbox|unread emails?)\b",
             ("gmail", "gmail_check_attention"),
+            None,
             "Gmail was not retrieved.",
         ),
     )
 
-    def _receipt_ok(value: Any) -> bool:
+    def _receipt_ok(value: Any, required_providers: tuple[str, ...] | None) -> bool:
         if not value:
             return False
         if isinstance(value, dict):
@@ -341,19 +358,32 @@ def rewrite_unsubstantiated_retrieval_claims(
                 "empty",
             }:
                 return False
+            if required_providers is not None:
+                provider = str(value.get("provider") or "").strip().lower()
+                if not provider and isinstance(value.get("data"), dict):
+                    provider = str(value["data"].get("source") or "").strip().lower()
+                if provider not in required_providers:
+                    return False
         return True
 
-    def _has_receipt(keys: tuple[str, ...]) -> bool:
+    def _has_receipt(keys: tuple[str, ...], required_providers: tuple[str, ...] | None) -> bool:
         items = tool_receipts or {}
         for raw_key, raw_value in items.items():
             lowered = str(raw_key).lower()
             for key in keys:
-                if (lowered == key or lowered.startswith(f"{key}_")) and _receipt_ok(raw_value):
+                if (lowered == key or lowered.startswith(f"{key}_")) and _receipt_ok(
+                    raw_value, required_providers
+                ):
                     return True
         return False
 
-    for pattern, keys, replacement in checks:
-        if re.search(pattern, rewritten, re.I) and not _has_receipt(keys):
+    clauses = re.split(r"(?<=[.!?;\n])\s+", rewritten)
+    for pattern, keys, required_providers, replacement in checks:
+        affirmative = any(
+            re.search(pattern, clause, re.I) and not _HONEST_UNAVAILABLE_RE.search(clause)
+            for clause in clauses
+        )
+        if affirmative and not _has_receipt(keys, required_providers):
             rewritten = replacement + " " + rewritten
             break
     return rewritten

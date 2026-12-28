@@ -1071,7 +1071,9 @@ async def run_browser_copilot_turn(
                 configured_opts = [o for o in (opts.get("options") or []) if o.get("configured")]
                 if pref and pref != "ask" and any(o["id"] == pref for o in configured_opts):
                     chosen_provider = pref
-                elif len(configured_opts) == 1:
+                elif (pref == "auto" and configured_opts) or (
+                    settings_row is None and len(configured_opts) == 1
+                ):
                     chosen_provider = str(configured_opts[0]["id"])
 
             if not chosen_provider:

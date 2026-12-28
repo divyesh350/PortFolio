@@ -5,8 +5,9 @@ import { ConnectedToolsPanel } from "@/components/jarvis/today/connected-tools-p
 import { NeuralCoreCanvas } from "@/components/jarvis/today/neural-core-canvas";
 import type { PendingProposalDto } from "@/components/jarvis/types";
 import { cn } from "@/lib/cn";
+import { registerClientResetListener } from "@/lib/jarvis/client-reset";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ExecutionConsole } from "../agent-inbox";
 import "./command.css";
 import { DEFAULT_REGION } from "./today-model";
@@ -38,8 +39,6 @@ export function TodayHudClient() {
     setInspector,
     toggleVoice,
     decisionError,
-    decisionBusy,
-    handleBatchApproveAll,
     events,
     inspector,
     onActivity,
@@ -49,22 +48,18 @@ export function TodayHudClient() {
     closeSkill,
     voice,
   } = workspace;
+  const [coreExpanded, setCoreExpanded] = useState(false);
   const pendingApprovals = snapshot?.pendingProposals ?? [];
-  const [keptApprovals, setKeptApprovals] = useState<PendingProposalDto[]>([]);
-  if (
-    pendingApprovals.some(
-      (item) => !keptApprovals.some((kept) => kept.id === item.id),
-    )
-  ) {
-    const next = [...keptApprovals];
-    for (const item of pendingApprovals) {
-      if (!next.some((existing) => existing.id === item.id)) next.push(item);
-    }
-    setKeptApprovals(next);
-  }
+  const [approvedReceipts, setApprovedReceipts] = useState<
+    PendingProposalDto[]
+  >([]);
+  useEffect(
+    () => registerClientResetListener(() => setApprovedReceipts([])),
+    [],
+  );
   const reviewProposals = [
     ...pendingApprovals,
-    ...keptApprovals.filter(
+    ...approvedReceipts.filter(
       (item) => !pendingApprovals.some((pending) => pending.id === item.id),
     ),
   ];
@@ -115,19 +110,33 @@ export function TodayHudClient() {
           onClose={closeSkill}
         />
       ) : null}
+      <button
+        type="button"
+        aria-pressed={coreExpanded}
+        aria-label={
+          coreExpanded ? "Restore dashboard panels" : "Expand Neural Core"
+        }
+        onClick={() => setCoreExpanded((prev) => !prev)}
+        className="absolute right-4 bottom-4 z-30 hidden rounded-md border border-cd-line bg-cd-surface/85 px-2.5 py-1 font-mono text-3xs tracking-label text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text lg:inline-flex"
+      >
+        {coreExpanded ? "Show panels" : "Expand core"}
+      </button>
+
       {/* Top Center Header & Status Chip */}
       <HeaderPanel {...workspace} />
 
       {/* Left Floating Rail */}
-      <OverviewPanel {...workspace} />
+      {!coreExpanded && <OverviewPanel {...workspace} />}
 
       {/* Right Floating Rail */}
       <aside
         className={cn(
           "absolute inset-y-4 right-4 z-20 w-79 flex-col gap-2.5 overflow-y-auto",
-          mobilePane === "right"
-            ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
-            : "hidden lg:flex",
+          coreExpanded
+            ? "hidden"
+            : mobilePane === "right"
+              ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
+              : "hidden lg:flex",
         )}
       >
         {decisionError && (
@@ -137,28 +146,11 @@ export function TodayHudClient() {
         )}
         {/* Pending Approvals Banner (when any exist) */}
         {reviewProposals.length > 0 ? (
-          <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
+          <section className="rounded-xl border border-cd-warn/40 bg-cd-surface/85 p-3 backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
+              <span className="font-mono text-3xs tracking-label text-cd-warn uppercase">
                 Approvals required ({pendingApprovals.length})
               </span>
-              {pendingApprovals.length > 1 &&
-              !pendingApprovals.some((p) =>
-                [
-                  "browser_apply_submit",
-                  "gmail_send",
-                  "workspace_write",
-                ].includes(p.kind),
-              ) ? (
-                <button
-                  type="button"
-                  disabled={decisionBusy}
-                  onClick={() => void handleBatchApproveAll()}
-                  className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
-                >
-                  Approve all
-                </button>
-              ) : null}
             </div>
             <div className="max-h-[min(70vh,32rem)] space-y-1.5 overflow-y-auto">
               {reviewProposals.map((p) => (
@@ -173,8 +165,15 @@ export function TodayHudClient() {
                       proposalId={p.id}
                       payload={p.payload}
                       onResolved={(status) => {
-                        if (status === "approved") return;
-                        setKeptApprovals((prev) =>
+                        if (status === "approved") {
+                          setApprovedReceipts((prev) =>
+                            prev.some((item) => item.id === p.id)
+                              ? prev
+                              : [...prev, p],
+                          );
+                          return;
+                        }
+                        setApprovedReceipts((prev) =>
                           prev.filter((item) => item.id !== p.id),
                         );
                       }}
@@ -202,16 +201,21 @@ export function TodayHudClient() {
         <InspectorPanel {...workspace} />
 
         {/* Connected Tools Matrix */}
-        <ConnectedToolsPanel
-          connectors={snapshot?.tools.connectors ?? []}
-          activeToolIds={activeToolIds}
-          recentEvents={events}
-          selectedToolId={inspector.kind === "tool" ? inspector.tool.id : null}
-          onSelectTool={(tool) => {
-            setInspector({ kind: "tool", tool });
-            coreRef.current?.pulseRegion(tool.regionId, null, 2000);
-          }}
-        />
+        <details className="rounded-xl border border-cd-line bg-cd-surface/90 p-3">
+          <summary className="cursor-pointer text-xs">Connected tools</summary>
+          <ConnectedToolsPanel
+            connectors={snapshot?.tools.connectors ?? []}
+            activeToolIds={activeToolIds}
+            recentEvents={events}
+            selectedToolId={
+              inspector.kind === "tool" ? inspector.tool.id : null
+            }
+            onSelectTool={(tool) => {
+              setInspector({ kind: "tool", tool });
+              coreRef.current?.pulseRegion(tool.regionId, null, 2000);
+            }}
+          />
+        </details>
       </aside>
 
       <ExecutionConsole onActivity={onActivity}>

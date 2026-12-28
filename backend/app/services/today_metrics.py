@@ -47,5 +47,8 @@ def today_metrics(day: date, month_start: datetime, *, scope: AccountScope | Non
         func.coalesce(func.sum(FinanceBudget.monthlyLimitPaise), 0).label("budget_limit"),
         spending.scalar_subquery().label("spent"),
         memories.scalar_subquery().label("memories"),
-        select(func.count(ObsidianNoteIndex.id)).scalar_subquery().label("notes"),
+        select(func.count(ObsidianNoteIndex.id))
+        .where(*owned(ObsidianNoteIndex, active_scope))
+        .scalar_subquery()
+        .label("notes"),
     ).where(FinanceBudget.isActive.is_(True), *owned(FinanceBudget, active_scope))

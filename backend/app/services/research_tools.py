@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote_plus, urljoin, urlparse
 from xml.etree import ElementTree as ET
@@ -189,16 +190,17 @@ async def web_search(
     *,
     limit: int = 6,
     provider: str | None = None,
+    free_only: bool = False,
 ) -> dict[str, Any]:
     """Search the web via Firecrawl v2/v1, Tavily, or DuckDuckGo HTML fallback."""
     clean_q = query.strip()[:240]
-    if _prefers_firecrawl(clean_q, provider):
-        firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not free_only and _prefers_firecrawl(clean_q, provider):
+        firecrawl_key = None if free_only else await resolve_secret(db, "firecrawl")
         if firecrawl_key:
             fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
             if fc_res is not None:
                 return fc_res
-    tavily_key = await resolve_secret(db, "tavily")
+    tavily_key = None if free_only else await resolve_secret(db, "tavily")
     if tavily_key:
         try:
             client = get_http_client()
@@ -226,7 +228,7 @@ async def web_search(
         except httpx.HTTPError as exc:
             logger.warning("Tavily search error: %s", exc)
 
-    firecrawl_key = await resolve_secret(db, "firecrawl")
+    firecrawl_key = None if free_only else await resolve_secret(db, "firecrawl")
     if firecrawl_key:
         fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
         if fc_res is not None:
@@ -266,7 +268,7 @@ async def web_search(
     except httpx.HTTPError as exc:
         logger.warning("DuckDuckGo fallback search failed: %s", exc)
 
-    if not results:
+    if not results and not free_only:
         news_res = await search_news(db, clean_q, limit=limit)
         if news_res.get("results"):
             return news_res
@@ -344,7 +346,7 @@ async def search_news(
                     "title": it.get("title", "News"),
                     "url": it.get("url", ""),
                     "snippet": it.get("snippet", ""),
-                    "publishedAt": "",
+                    "publishedAt": it.get("publishedAt") or it.get("date") or "",
                     "source": urlparse(str(it.get("url") or "")).netloc,
                 }
                 for it in fc_news["results"][:limit]
@@ -509,6 +511,51 @@ async def scrape_website_deep(
     }
 
 
+_DIRECTORY_AND_SOCIAL_DOMAINS: tuple[str, ...] = (
+    "facebook.com",
+    "instagram.com",
+    "justdial.com",
+    "indiamart.com",
+    "wa.me",
+    "linktr.ee",
+    "linkedin.com",
+    "zomato.com",
+    "swiggy.com",
+    "magicpin.in",
+    "sulekha.com",
+    "practo.com",
+    "yelp.com",
+    "tripadvisor.com",
+    "tripadvisor.in",
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "urbancompany.com",
+    "bookmyshow.com",
+    "eazydiner.com",
+    "dineout.co.in",
+    "google.com",
+    "goo.gl",
+)
+
+_NON_BUSINESS_PLACE_TYPES: frozenset[str] = frozenset(
+    {
+        "locality",
+        "sublocality",
+        "sublocality_level_1",
+        "sublocality_level_2",
+        "political",
+        "neighborhood",
+        "route",
+        "postal_code",
+        "country",
+        "administrative_area_level_1",
+        "administrative_area_level_2",
+        "administrative_area_level_3",
+    }
+)
+
+
 def classify_listing(url: str | None) -> str:
     try:
         parsed = urlparse(url or "")
@@ -517,20 +564,21 @@ def classify_listing(url: str | None) -> str:
         return "unknown"
     if not host or parsed.scheme not in ("http", "https"):
         return "unknown"
-    if any(
-        host == d or host.endswith("." + d)
-        for d in (
-            "facebook.com",
-            "instagram.com",
-            "justdial.com",
-            "indiamart.com",
-            "wa.me",
-            "linktr.ee",
-            "linkedin.com",
-        )
-    ):
+    if any(host == d or host.endswith("." + d) for d in _DIRECTORY_AND_SOCIAL_DOMAINS):
         return "social_or_directory"
     return "website_listed"
+
+
+def _is_valid_business_place(place: dict[str, Any]) -> bool:
+    """Reject closed businesses and pure geographic localities (AUD-02)."""
+    status = str(place.get("businessStatus") or "").upper()
+    if status in {"CLOSED_PERMANENTLY", "CLOSED_TEMPORARILY"}:
+        return False
+    types = {str(t).lower() for t in (place.get("types") or []) if t}
+    primary = str(place.get("primaryType") or "").lower()
+    if primary in _NON_BUSINESS_PLACE_TYPES:
+        return False
+    return not (types and types.issubset(_NON_BUSINESS_PLACE_TYPES))
 
 
 async def find_businesses_without_website(
@@ -567,8 +615,9 @@ async def find_businesses_without_website(
                         "X-Goog-FieldMask": (
                             "places.id,places.displayName,places.formattedAddress,"
                             "places.nationalPhoneNumber,places.websiteUri,places.rating,"
-                            "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,"
-                            "nextPageToken"
+                            "places.userRatingCount,places.googleMapsUri,"
+                            "places.primaryTypeDisplayName,places.primaryType,"
+                            "places.types,places.businessStatus,nextPageToken"
                         ),
                     },
                     json=body,
@@ -582,19 +631,45 @@ async def find_businesses_without_website(
                 for place in payload.get("places", []):
                     if place.get("id") and place["id"] in seen:
                         continue
+                    if not _is_valid_business_place(place):
+                        continue
+                    addr = place.get("formattedAddress") or ""
+                    loc_tokens = [
+                        tok.lower()
+                        for tok in re.split(r"[\s,]+", location.strip())
+                        if len(tok) >= 3
+                    ]
+                    location_match = (
+                        any(tok in addr.lower() for tok in loc_tokens)
+                        if (loc_tokens and addr)
+                        else True
+                    )
                     seen.add(place.get("id"))
+                    website_uri = place.get("websiteUri") or None
+                    site_status = classify_listing(website_uri)
                     item = {
                         "name": (place.get("displayName") or {}).get("text") or "Unknown",
                         "category": (place.get("primaryTypeDisplayName") or {}).get("text")
                         or niche,
-                        "address": place.get("formattedAddress") or "",
+                        "address": addr,
                         "phone": place.get("nationalPhoneNumber") or "",
                         "rating": place.get("rating"),
                         "reviews": place.get("userRatingCount"),
                         "mapsUrl": place.get("googleMapsUri") or "",
-                        "websiteUri": place.get("websiteUri") or None,
+                        "websiteUri": website_uri,
+                        "locationMatch": location_match,
+                        "observed_at": datetime.now(UTC).isoformat(),
                     }
-                    item["websiteStatus"] = classify_listing(item["websiteUri"])
+                    item["websiteStatus"] = site_status
+                    item["websiteVerificationStatus"] = (
+                        "confirmed_site"
+                        if site_status == "website_listed"
+                        else "not_listed"
+                        if not website_uri
+                        else "unverified"
+                    )
+                    if not location_match:
+                        continue
                     if item["websiteStatus"] != "website_listed":
                         leads_without_site.append(item)
                     else:

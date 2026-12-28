@@ -78,13 +78,21 @@ async def enrich_listings(entries):
             timestamp = None
         salary = data.get("salaryRange") or {}
         pay = (data.get("compensation") or {}).get("compensationTierSummary")
-        if (
-            isinstance(salary, dict)
-            and salary.get("currency") == "INR"
-            and salary.get("interval") in ("per-month", "per-year")
-            and salary.get("min")
-        ):
-            pay = f"INR {salary['min']} {salary['interval'].replace('-', ' ')}"
+        salary_norm = None
+        if isinstance(salary, dict) and salary.get("min"):
+            currency = str(salary.get("currency") or "").upper()
+            interval = str(salary.get("interval") or "").lower().replace("-", " ")
+            if currency in {"INR", "USD", "EUR", "GBP"}:
+                smin = salary.get("min")
+                smax = salary.get("max")
+                rng = f"{smin}-{smax}" if smax and smax != smin else f"{smin}"
+                pay = pay or f"{currency} {rng} {interval}".strip()
+                salary_norm = {
+                    "min": smin,
+                    "max": smax,
+                    "currency": currency,
+                    "interval": interval,
+                }
         return {
             **item,
             "location": loc or item.get("location"),
@@ -92,6 +100,7 @@ async def enrich_listings(entries):
             "company": data.get("company_name") or item.get("company"),
             "role": data.get("title") or data.get("text"),
             "salaryRange": pay or item.get("salaryRange"),
+            "salaryNormalized": salary_norm,
             "workMode": data.get("workplaceType")
             or ("remote" if data.get("isRemote") else item.get("workMode")),
             "postingDate": timestamp,

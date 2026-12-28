@@ -19,7 +19,6 @@ Created: 2026-12-07
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -227,16 +226,49 @@ def get_db_manager() -> DatabaseManager:
     return _db_manager
 
 
+async def apply_rls_scope(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    owner_id: str,
+) -> None:
+    """Bind both tenant and owner RLS session settings transaction-locally.
+
+    Call again after any mid-request `commit()` since `is_local=true` resets on commit.
+    """
+    await session.execute(
+        text(
+            "SELECT set_config('app.current_tenant_id', :tid, true), "
+            "set_config('app.current_owner_id', :oid, true)"
+        ),
+        {"tid": tenant_id, "oid": owner_id},
+    )
+
+
+async def commit_and_rescope(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    owner_id: str,
+) -> None:
+    """Commit the current transaction and immediately re-bind owner+tenant RLS scope."""
+    await session.commit()
+    await apply_rls_scope(session, tenant_id=tenant_id, owner_id=owner_id)
+
+
 async def get_db_session() -> AsyncIterator[AsyncSession]:
-    """FastAPI dependency yielding an AsyncSession with PostgreSQL RLS tenant context."""
-    from app.core.utils import get_current_tenant_id
+    """FastAPI dependency yielding an AsyncSession with PostgreSQL owner+tenant RLS context."""
+    from fastapi import HTTPException
+
+    from app.core.utils import get_current_owner_id, get_current_tenant_id
 
     maker = get_db_manager().get_active_session_maker()
     async with maker() as session:
         tid = get_current_tenant_id()
-        with contextlib.suppress(SQLAlchemyError):
-            await session.execute(
-                text("SELECT set_config('app.current_tenant_id', :tid, true)"),
-                {"tid": tid},
-            )
+        oid = get_current_owner_id()
+        try:
+            await apply_rls_scope(session, tenant_id=tid, owner_id=oid)
+        except SQLAlchemyError as exc:
+            logger.error("Failed to bind PostgreSQL RLS scope: %s", exc)
+            raise HTTPException(status_code=503, detail="Database scope unavailable") from exc
         yield session

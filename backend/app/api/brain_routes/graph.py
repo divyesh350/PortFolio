@@ -11,9 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.core.config import get_settings
-from app.core.utils import AccountScope, resolve_account_scope
+from app.core.utils import AccountScope, owned, resolve_account_scope
 from app.db.models.cms import ResumeDocument
-from app.db.models.jarvis import JarvisMessage, KnowledgeEmbedding, PersonaConfig
+from app.db.models.jarvis import (
+    JarvisChatSession,
+    JarvisMessage,
+    KnowledgeEmbedding,
+    PersonaConfig,
+)
 from app.db.models.life_os import LifeArea, LifeGoal, WorkspaceProject
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact
@@ -100,13 +105,17 @@ async def _build_graph_payload(
     notes_query = select(ObsidianNoteIndex).order_by(ObsidianNoteIndex.title.asc()).limit(250)
     if public_only:
         notes_query = notes_query.where(ObsidianNoteIndex.isPublic.is_(True))
+    else:
+        notes_query = notes_query.where(*owned(ObsidianNoteIndex, active_scope))
     notes = (await db.execute(notes_query)).scalars().all()
 
-    resumes = (
-        (await db.execute(select(ResumeDocument).order_by(desc(ResumeDocument.version)).limit(3)))
-        .scalars()
-        .all()
-    )
+    resumes_stmt = select(ResumeDocument).order_by(desc(ResumeDocument.version)).limit(3)
+    if not public_only:
+        resumes_stmt = resumes_stmt.where(
+            ResumeDocument.tenantId == active_scope.tenant_id,
+            ResumeDocument.ownerId == active_scope.owner_id,
+        )
+    resumes = (await db.execute(resumes_stmt)).scalars().all()
     art_query = select(JarvisArtifact).where(JarvisArtifact.isArchived.is_(False))
     if not public_only:
         art_query = art_query.where(
@@ -118,30 +127,19 @@ async def _build_graph_payload(
         .scalars()
         .all()
     )
-    personas = (
-        (await db.execute(select(PersonaConfig).where(PersonaConfig.isActive.is_(True)).limit(2)))
-        .scalars()
-        .all()
-    )
-    areas = (
-        (await db.execute(select(LifeArea).where(LifeArea.isArchived.is_(False)).limit(20)))
-        .scalars()
-        .all()
-    )
-    goals = (
-        (await db.execute(select(LifeGoal).where(LifeGoal.status == "active").limit(30)))
-        .scalars()
-        .all()
-    )
-    projects = (
-        (
-            await db.execute(
-                select(WorkspaceProject).where(WorkspaceProject.status == "active").limit(30)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    personas_stmt = select(PersonaConfig).where(PersonaConfig.isActive.is_(True)).limit(2)
+    areas_stmt = select(LifeArea).where(LifeArea.isArchived.is_(False)).limit(20)
+    goals_stmt = select(LifeGoal).where(LifeGoal.status == "active").limit(30)
+    projects_stmt = select(WorkspaceProject).where(WorkspaceProject.status == "active").limit(30)
+    if not public_only:
+        personas_stmt = personas_stmt.where(*owned(PersonaConfig, active_scope))
+        areas_stmt = areas_stmt.where(*owned(LifeArea, active_scope))
+        goals_stmt = goals_stmt.where(*owned(LifeGoal, active_scope))
+        projects_stmt = projects_stmt.where(*owned(WorkspaceProject, active_scope))
+    personas = (await db.execute(personas_stmt)).scalars().all()
+    areas = (await db.execute(areas_stmt)).scalars().all()
+    goals = (await db.execute(goals_stmt)).scalars().all()
+    projects = (await db.execute(projects_stmt)).scalars().all()
 
     nodes: dict[str, dict[str, Any]] = {}
     edges: list[dict[str, Any]] = []
@@ -162,7 +160,7 @@ async def _build_graph_payload(
             "sublabel": r.fileName,
             "category": "resume",
             "kind": "source",
-            "isPublic": True,
+            "isPublic": False,
             "isActive": r.isActive,
             "sourceType": "resume",
             "sourceRef": r.fileName,
@@ -568,7 +566,7 @@ async def get_brain_node_detail(
             node["embeddingModel"] = mem.embeddingModel
             node["dimensions"] = mem.dimensions
             node["expiresAt"] = mem.expiresAt.isoformat() if mem.expiresAt else None
-            if mem.sourceType == "obsidian" and mem.sourceRef:
+            if mem.sourceType in {"obsidian", "obsidian_note"} and mem.sourceRef:
                 md_excerpt = None
                 try:
                     p = resolve_safe_vault_path(get_settings().obsidian_vault_path, mem.sourceRef)
@@ -588,7 +586,14 @@ async def get_brain_node_detail(
             elif mem.sourceType == "resume":
                 resume = (
                     await db.execute(
-                        select(ResumeDocument).order_by(desc(ResumeDocument.version)).limit(1)
+                        select(ResumeDocument)
+                        .where(
+                            ResumeDocument.isActive.is_(True),
+                            ResumeDocument.tenantId == scope.tenant_id,
+                            ResumeDocument.ownerId == scope.owner_id,
+                        )
+                        .order_by(desc(ResumeDocument.version))
+                        .limit(1)
                     )
                 ).scalar_one_or_none()
                 if resume:
@@ -606,7 +611,15 @@ async def get_brain_node_detail(
                     (
                         await db.execute(
                             select(JarvisMessage)
-                            .where(JarvisMessage.createdAt <= mem.createdAt)
+                            .join(
+                                JarvisChatSession,
+                                JarvisMessage.sessionId == JarvisChatSession.id,
+                            )
+                            .where(
+                                JarvisChatSession.tenantId == scope.tenant_id,
+                                JarvisChatSession.ownerId == scope.owner_id,
+                                JarvisMessage.createdAt <= mem.createdAt,
+                            )
                             .order_by(desc(JarvisMessage.createdAt))
                             .limit(3)
                         )

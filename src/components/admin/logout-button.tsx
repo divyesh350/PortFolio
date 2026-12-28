@@ -10,6 +10,7 @@ import { useState } from "react";
 import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
+import { resetJarvisClientState } from "@/lib/jarvis/client-reset";
 
 interface LogoutButtonProps {
   redirectTo?: string;
@@ -33,6 +34,7 @@ export function LogoutButton({
         headers: { Accept: "application/json" },
       });
     } finally {
+      resetJarvisClientState();
       window.location.assign(redirectTo);
     }
   }

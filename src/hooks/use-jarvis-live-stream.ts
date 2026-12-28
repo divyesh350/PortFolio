@@ -276,7 +276,9 @@ export function useJarvisLiveStream(
       recovery = controller;
       source = new EventSource("/api/jarvis/events/stream");
 
+      let retryAttempt = 0;
       source.addEventListener("open", () => {
+        retryAttempt = 0;
         if (!closed) setConnected(true);
       });
 
@@ -451,7 +453,10 @@ export function useJarvisLiveStream(
         source?.close();
         source = null;
         if (!closed) {
-          retryTimer = window.setTimeout(connect, 3500);
+          const base = Math.min(30_000, 1000 * 2 ** Math.min(retryAttempt, 5));
+          const jitter = Math.floor(Math.random() * 400);
+          retryAttempt += 1;
+          retryTimer = window.setTimeout(connect, base + jitter);
         }
       };
     };

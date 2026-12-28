@@ -90,6 +90,7 @@ export async function proxyRequestToFastApi(
     "x-idempotency-key",
     "idempotency-key",
     "x-client-turn-id",
+    "last-event-id",
     "host",
   ]) {
     const value = request.headers.get(name);

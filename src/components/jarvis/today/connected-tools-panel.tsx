@@ -153,7 +153,7 @@ export function ConnectedToolsPanel({
                       />
                     ) : tool.status === "degraded" ? (
                       <AlertTriangle
-                        className="text-cd-warn size-3.5 shrink-0"
+                        className="size-3.5 shrink-0 text-cd-warn"
                         aria-hidden="true"
                       />
                     ) : (
@@ -180,7 +180,7 @@ export function ConnectedToolsPanel({
                           : tool.status === "connected"
                             ? "border border-cd-line text-cd-text-soft"
                             : tool.status === "degraded"
-                              ? "border-cd-warn/40 text-cd-warn border"
+                              ? "border border-cd-warn/40 text-cd-warn"
                               : "border border-cd-line text-cd-faint",
                       )}
                     >

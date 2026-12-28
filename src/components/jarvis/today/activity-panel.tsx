@@ -15,6 +15,20 @@ export default function ActivityPanel({
   handleRunRoutine,
 }: TodayWorkspace) {
   const [thread, setThread] = useState<string | null>(null);
+  const messages = snapshot?.gmailAttention ?? [];
+  const groups = new Map<
+    string,
+    { message: (typeof messages)[number]; count: number }
+  >();
+  const seen = new Set<string>();
+  for (const message of messages) {
+    if (seen.has(message.id)) continue;
+    seen.add(message.id);
+    const key = message.threadId || message.id;
+    const prior = groups.get(key);
+    if (prior) prior.count += 1;
+    else groups.set(key, { message, count: 1 });
+  }
   return (
     <>
       {thread && <MailPreview thread={thread} close={() => setThread(null)} />}
@@ -38,11 +52,13 @@ export default function ActivityPanel({
         </div>
         {(snapshot?.gmailAttention?.length ?? 0) === 0 ? (
           <p className="font-mono text-2xs text-cd-faint">
-            No unread emails flagged for attention.
+            {snapshot?.gmailAttention
+              ? "No unread emails flagged for attention."
+              : "Gmail status unavailable."}
           </p>
         ) : (
           <ul className="max-h-24 space-y-1 overflow-y-auto text-xs">
-            {snapshot?.gmailAttention?.map((gm) => (
+            {Array.from(groups.values()).map(({ message: gm, count }) => (
               <li
                 key={gm.id}
                 className="rounded-md border border-cd-line bg-cd-bg/60 px-2 py-1"
@@ -61,6 +77,7 @@ export default function ActivityPanel({
                 </div>
                 <div className="truncate font-mono text-3xs text-cd-muted">
                   [{gm.urgency}] {gm.sender}
+                  {count > 1 ? " · " + count + " messages" : ""}
                 </div>
               </li>
             ))}
@@ -148,9 +165,10 @@ export default function ActivityPanel({
                 <button
                   type="button"
                   title={`Run ${r.name} now`}
+                  aria-label={`Run ${r.name} now`}
                   onClick={() => void handleRunRoutine(r.id, r.isSystem)}
                   className={cn(
-                    "hidden rounded-sm p-1 group-hover:inline-flex",
+                    "inline-flex rounded-sm p-1 opacity-75 transition-opacity hover:opacity-100 focus-visible:opacity-100",
                     r.state === "next"
                       ? "hover:bg-black/15"
                       : "hover:bg-cd-line",

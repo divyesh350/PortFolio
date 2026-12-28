@@ -107,6 +107,11 @@ def _require_binding(payload: ProposalDecision, proposal: JarvisProposal) -> Non
             status_code=409,
             detail="This approval is stale. Refresh and review the current revision.",
         )
+    if payload.payloadHash not in {proposal.payloadHash, (proposal.payloadHash or "")[:24]}:
+        raise HTTPException(
+            status_code=409,
+            detail="This approval is stale. Refresh and review the current revision.",
+        )
 
 
 @router.get("/proposals")
@@ -186,7 +191,11 @@ async def decide_proposal(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     proposal = await _load_scoped(db, admin, proposal_id)
-    if proposal.status not in {"pending", "draft"}:
+    if proposal.status == "draft":
+        raise HTTPException(
+            status_code=422, detail="This draft is incomplete and cannot be approved yet."
+        )
+    if proposal.status != "pending":
         raise HTTPException(status_code=409, detail=f"Proposal already {proposal.status}")
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
@@ -198,15 +207,31 @@ async def decide_proposal(
         )
     _require_binding(payload, proposal)
     decision_id = str(payload.idempotencyKey or header_key or proposal.id)
-    result = await decide_proposal_with_side_effect(
-        db,
-        get_redis(request),
-        proposal=proposal,
-        action=payload.action,
-        revision=payload.revision,
-        payload_hash=payload.payloadHash,
-        idempotency_key=payload.idempotencyKey or header_key,
-    )
+    try:
+        result = await decide_proposal_with_side_effect(
+            db,
+            get_redis(request),
+            proposal=proposal,
+            action=payload.action,
+            revision=payload.revision,
+            payload_hash=payload.payloadHash,
+            idempotency_key=payload.idempotencyKey or header_key,
+        )
+    except HTTPException as exc:
+        if exc.status_code in (409, 410):
+            from app.services.approvals.task_review_graph import resume_thread_after_decision
+
+            refreshed = await db.get(JarvisProposal, proposal.id)
+            if refreshed is not None and refreshed.status in {"expired", "invalidated"}:
+                await resume_thread_after_decision(
+                    db,
+                    proposal=refreshed,
+                    decision_id=f"invalid:{refreshed.id}:{refreshed.status}",
+                    action="expire" if refreshed.status == "expired" else "cancel",
+                    revision=int(refreshed.revision or 1),
+                )
+                await db.commit()
+        raise
     from app.services.approvals.task_review_graph import resume_thread_after_decision
 
     review = await resume_thread_after_decision(
@@ -252,22 +277,17 @@ async def batch_decide_proposals(
             )
     results: list[dict[str, Any]] = []
     if (
-        payload.action == "approve"
-        and (
-            await db.execute(
-                select(JarvisProposal.id)
-                .where(
-                    JarvisProposal.id.in_(ids),
-                    JarvisProposal.tenantId == scope.tenant_id,
-                    JarvisProposal.ownerId == scope.owner_id,
-                    JarvisProposal.kind.in_(
-                        ["browser_apply_submit", "gmail_send", "workspace_write"]
-                    ),
-                )
-                .limit(1)
+        await db.execute(
+            select(JarvisProposal.id)
+            .where(
+                JarvisProposal.id.in_(ids),
+                JarvisProposal.tenantId == scope.tenant_id,
+                JarvisProposal.ownerId == scope.owner_id,
+                JarvisProposal.kind.in_(["browser_apply_submit", "gmail_send", "workspace_write"]),
             )
-        ).scalar_one_or_none()
-    ):
+            .limit(1)
+        )
+    ).scalar_one_or_none():
         raise HTTPException(409, "Review each external action individually.")
     loaded: list[tuple[BatchProposalItem, JarvisProposal]] = []
     for item in items[:20]:
@@ -335,6 +355,20 @@ async def batch_decide_proposals(
                 )
             results.append(res)
         if atomic:
+            await db.commit()
+            from app.db.session import apply_rls_scope
+            from app.services.approvals.task_review_graph import resume_thread_after_decision
+
+            await apply_rls_scope(db, tenant_id=scope.tenant_id, owner_id=scope.owner_id)
+            for item, prop in loaded:
+                await resume_thread_after_decision(
+                    db,
+                    proposal=prop,
+                    decision_id=str(item.idempotencyKey or prop.id),
+                    action=payload.action,
+                    revision=int(item.revision or prop.revision or 1),
+                    scope=scope,
+                )
             await db.commit()
     except HTTPException:
         if atomic:

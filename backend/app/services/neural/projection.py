@@ -139,6 +139,7 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
             data.get("results")
             or data.get("webLeads")
             or data.get("leadsWithoutWebsite")
+            or data.get("places")
             or data.get("papers")
             or data.get("tools")
         )
@@ -158,6 +159,14 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
                         or ""
                     )[:220],
                     "url": item.get("url") or item.get("mapsUrl") or item.get("websiteUri") or "",
+                    "phone": item.get("phone") or "",
+                    "rating": item.get("rating"),
+                    "reviews": item.get("reviews"),
+                    "websiteStatus": item.get("websiteStatus") or "",
+                    "websiteVerificationStatus": item.get("websiteVerificationStatus") or "",
+                    "locationMatch": item.get("locationMatch"),
+                    "publishedAt": item.get("publishedAt") or "",
+                    "observedAt": item.get("observed_at") or item.get("observedAt") or "",
                 }
                 for item in raw_items[:8]
                 if isinstance(item, dict)

@@ -44,13 +44,15 @@ class JobStatusUpdateRequest(BaseModel):
 @router.put("/jobs/scout")
 async def job_scout_settings(
     request: Request,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     enabled: bool | None = None,
 ) -> dict[str, Any]:
+    from app.core.utils import resolve_account_scope, scope_redis_key
+
     client = get_redis(request)
     if client is None:
         raise HTTPException(status_code=503, detail="Scheduling unavailable")
-    key = "jarvis:scout"
+    key = scope_redis_key(resolve_account_scope(admin), "jarvis:scout")
     if request.method == "PUT":
         if enabled is None:
             raise HTTPException(status_code=422, detail="Choose enabled or paused")

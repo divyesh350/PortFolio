@@ -110,6 +110,15 @@ class KnowledgeEmbedding(Base):
     ingestStatus: Mapped[str] = mapped_column(
         "ingestStatus", String, default="ready", nullable=False
     )
+    domain: Mapped[str | None] = mapped_column("domain", String, nullable=True)
+    canonicalKey: Mapped[str | None] = mapped_column("canonicalKey", String, nullable=True)
+    normalizedValue: Mapped[str | None] = mapped_column("normalizedValue", Text, nullable=True)
+    supersedesId: Mapped[str | None] = mapped_column("supersedesId", String, nullable=True)
+    evidenceRef: Mapped[str | None] = mapped_column("evidenceRef", String, nullable=True)
+    sensitivity: Mapped[str] = mapped_column(
+        "sensitivity", String, default="normal", nullable=False
+    )
+    visibility: Mapped[str] = mapped_column("visibility", String, default="private", nullable=False)
     isPublic: Mapped[bool] = mapped_column("isPublic", Boolean, default=False, nullable=False)
     embeddingModel: Mapped[str] = mapped_column(
         "embeddingModel", String, default="gemini-embedding-2", nullable=False
@@ -208,6 +217,8 @@ class JarvisMessage(Base):
     __tablename__ = "JarvisMessage"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
     sessionId: Mapped[str | None] = mapped_column(
         "sessionId",
         String,
@@ -598,6 +609,7 @@ class BrowserSession(Base):
     externalSessionId: Mapped[str | None] = mapped_column(
         "externalSessionId", String, nullable=True
     )
+    jobApplicationId: Mapped[str | None] = mapped_column("jobApplicationId", String, nullable=True)
     costMicros: Mapped[int | None] = mapped_column("costMicros", Integer, nullable=True)
     siteConnectionId: Mapped[str | None] = mapped_column("siteConnectionId", String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False)

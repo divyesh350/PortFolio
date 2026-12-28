@@ -68,7 +68,13 @@ async def review_resume(db: AsyncSession, data: bytes) -> dict[str, Any]:
                 "https://" if key.endswith("Url") and not value.lower().startswith("http") else ""
             ) + value
     response = await call_llm(
-        db, None, system_prompt=PROMPT, user_prompt=redacted, temperature=0.1, max_tokens=1800
+        db,
+        None,
+        system_prompt=PROMPT,
+        user_prompt=redacted,
+        temperature=0.1,
+        max_tokens=1800,
+        free_only=True,
     )
     raw = str(response.get("text") or "")
     if not raw:
@@ -81,6 +87,8 @@ async def review_resume(db: AsyncSession, data: bytes) -> dict[str, Any]:
         raise HTTPException(
             502, "The AI review was incomplete. Retry or enter your details manually."
         ) from None
+    if not isinstance(parsed, dict):
+        raise HTTPException(502, "The review was incomplete. Try again.")
     normalized = " ".join(text.lower().split())
     for key in ("fullName", "currentTitle", "location"):
         value = clean(parsed.get(key))
@@ -91,11 +99,14 @@ async def review_resume(db: AsyncSession, data: bytes) -> dict[str, Any]:
         fields["yearsExperience"] = str(years)
     skills = parsed.get("skills")
     if isinstance(skills, list):
+
+        def _skill_present(raw_skill: str) -> bool:
+            s = raw_skill.lower()
+            return bool(re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", normalized))
+
         fields["skills"] = ", ".join(
             dict.fromkeys(
-                clean(s, 64)
-                for s in skills[:60]
-                if clean(s, 64) and clean(s, 64).lower() in normalized
+                clean(s, 64) for s in skills[:60] if clean(s, 64) and _skill_present(clean(s, 64))
             )
         )
     roles = []

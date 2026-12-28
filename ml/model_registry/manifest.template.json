@@ -1,0 +1,21 @@
+{
+  "model_name": "JARVIS Core",
+  "version": "v1",
+  "artifact_filename": "JARVIS-Core-v1-Q4_K_M.gguf",
+  "base_model_id": "Qwen/Qwen3-1.7B",
+  "training_method": "QLoRA SFT (assistant-only loss, non-thinking mode)",
+  "quantization": "Q4_K_M",
+  "sha256": "PENDING_COLAB_EXPORT",
+  "self_contained": true,
+  "requires_base_model_at_inference": false,
+  "status": "pending_training",
+  "default_inference": {
+    "engine": "llama.cpp",
+    "enable_thinking": false,
+    "context_length": 2048,
+    "max_ram_gb": 3,
+    "max_cpus": 4,
+    "max_concurrent_requests": 1,
+    "cpu_isa": "AVX (no AVX2/AVX-512)"
+  }
+}

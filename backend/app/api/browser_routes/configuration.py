@@ -136,11 +136,18 @@ async def upsert_site_config(
 async def update_site_config(
     site: str,
     payload: SiteConfigUpdate,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope(admin)
     config = (
-        await db.execute(select(BrowserSiteConfig).where(BrowserSiteConfig.site == site))
+        await db.execute(
+            select(BrowserSiteConfig).where(
+                BrowserSiteConfig.site == site, *owned(BrowserSiteConfig, scope)
+            )
+        )
     ).scalar_one_or_none()
     if not config:
         raise HTTPException(status_code=404, detail="Site config not found")
@@ -154,11 +161,18 @@ async def update_site_config(
 @router.delete("/sites/{site}")
 async def delete_site_config(
     site: str,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope(admin)
     config = (
-        await db.execute(select(BrowserSiteConfig).where(BrowserSiteConfig.site == site))
+        await db.execute(
+            select(BrowserSiteConfig).where(
+                BrowserSiteConfig.site == site, *owned(BrowserSiteConfig, scope)
+            )
+        )
     ).scalar_one_or_none()
     if not config:
         raise HTTPException(status_code=404, detail="Site config not found")
@@ -169,13 +183,18 @@ async def delete_site_config(
 
 @router.get("/providers")
 async def list_provider_configs(
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> list[dict[str, Any]]:
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope(admin)
     rows = (
         (
             await db.execute(
-                select(BrowserProviderConfig).order_by(BrowserProviderConfig.priority.asc())
+                select(BrowserProviderConfig)
+                .where(*owned(BrowserProviderConfig, scope))
+                .order_by(BrowserProviderConfig.priority.asc())
             )
         )
         .scalars()
@@ -187,12 +206,18 @@ async def list_provider_configs(
 @router.post("/providers")
 async def upsert_provider_config(
     payload: ProviderConfigCreate,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    from app.core.utils import owned, resolve_account_scope, stamp_scope
+
+    scope = resolve_account_scope(admin)
     config = (
         await db.execute(
-            select(BrowserProviderConfig).where(BrowserProviderConfig.provider == payload.provider)
+            select(BrowserProviderConfig).where(
+                BrowserProviderConfig.provider == payload.provider,
+                *owned(BrowserProviderConfig, scope),
+            )
         )
     ).scalar_one_or_none()
     if config:
@@ -200,6 +225,7 @@ async def upsert_provider_config(
             setattr(config, field, val)
     else:
         config = BrowserProviderConfig(**payload.model_dump())
+        stamp_scope(config, scope)
         db.add(config)
     await db.commit()
     await db.refresh(config)
@@ -210,12 +236,18 @@ async def upsert_provider_config(
 async def update_provider_config(
     provider: str,
     payload: ProviderConfigUpdate,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope(admin)
     config = (
         await db.execute(
-            select(BrowserProviderConfig).where(BrowserProviderConfig.provider == provider)
+            select(BrowserProviderConfig).where(
+                BrowserProviderConfig.provider == provider,
+                *owned(BrowserProviderConfig, scope),
+            )
         )
     ).scalar_one_or_none()
     if not config:
@@ -230,12 +262,18 @@ async def update_provider_config(
 @router.delete("/providers/{provider}")
 async def delete_provider_config(
     provider: str,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope(admin)
     config = (
         await db.execute(
-            select(BrowserProviderConfig).where(BrowserProviderConfig.provider == provider)
+            select(BrowserProviderConfig).where(
+                BrowserProviderConfig.provider == provider,
+                *owned(BrowserProviderConfig, scope),
+            )
         )
     ).scalar_one_or_none()
     if not config:

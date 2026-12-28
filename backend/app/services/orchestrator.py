@@ -1053,6 +1053,12 @@ async def _execute_tool_batch(
     async def _run_isolated_read(tname: str, targs: dict[str, Any]) -> dict[str, Any]:
         if read_session_maker is not None:
             async with read_session_maker() as read_db:
+                from app.db.session import apply_rls_scope
+
+                read_scope = scope or AccountScope()
+                await apply_rls_scope(
+                    read_db, tenant_id=read_scope.tenant_id, owner_id=read_scope.owner_id
+                )
                 return await _execute_tool_call(
                     read_db,
                     redis_client,
@@ -1693,11 +1699,14 @@ async def run_neural_turn(
         delegate = (
             not ack_active
             and not no_write
+            and not is_temporary
             and not listening_completing
             and not listening_closing_reply
             and save_messages
             and agent_id in ("auto", "research", "browser")
         )
+        from app.services.feature_flags import agent_v2_enabled
+
         if delegate and turn_decision.is_stop_search:
             from app.services.background_agents import cancel_background_task
 
@@ -1712,8 +1721,17 @@ async def run_neural_turn(
                     db, str(active_art_id), scope=active_scope
                 )
                 cancelled_ids = list(cancel_out.get("cancelledIds") or [])
+            ambiguous = False
+            if not cancelled_ids and agent_v2_enabled():
+                from app.services.agent_runtime.jobs import stop_research
+
+                cancelled_ids, ambiguous = await stop_research(
+                    db, active_scope, session_id, redis_client
+                )
             stop_reply = (
-                "Stopped the background search. We can continue our current session."
+                "Several research tasks are active. Choose which one to cancel in Tasks."
+                if ambiguous
+                else "Stopped the background search. We can continue our current session."
                 if cancelled_ids
                 else "There is no active background search to stop. We can continue our current session."
             )
@@ -1804,16 +1822,23 @@ async def run_neural_turn(
             }
         if tasks:
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            batch = await dispatch_batch(
-                db,
-                tasks,
-                session_id,
-                scope=active_scope,
-                originating_turn_id=user_msg_id,
-                constraints_by_kind={"Job Scout": turn_decision.constraints}
-                if turn_decision.constraints and len(tasks) == 1
-                else None,
-            )
+            if agent_v2_enabled() and all(kind == "Research" for kind, _ in tasks):
+                from app.services.agent_runtime.jobs import queue_research
+
+                batch = await queue_research(
+                    db, active_scope, tasks, session_id, user_msg_id or handle.run.id, clean_prompt
+                )
+            else:
+                batch = await dispatch_batch(
+                    db,
+                    tasks,
+                    session_id,
+                    scope=active_scope,
+                    originating_turn_id=user_msg_id,
+                    constraints_by_kind={"Job Scout": turn_decision.constraints}
+                    if turn_decision.constraints and len(tasks) == 1
+                    else None,
+                )
             queued_count = len(batch.accepted)
             bg_notice_prefix = batch.notice
             task_id = batch.task_id("Job Scout")
@@ -1852,7 +1877,13 @@ async def run_neural_turn(
             }
         if not tasks and delegate and STATUS.fullmatch(clean_prompt):
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            reply = await task_update(db, session_id, scope=active_scope)
+            reply = ""
+            if agent_v2_enabled():
+                from app.services.agent_runtime.jobs import research_status
+
+                reply = await research_status(db, active_scope, session_id)
+            if not reply:
+                reply = await task_update(db, session_id, scope=active_scope)
             db.add(
                 JarvisMessage(
                     sessionId=session_id,
@@ -2998,7 +3029,55 @@ async def run_neural_turn(
                 return assembled.system_prompt, assembled.user_prompt, assembled.history
 
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            if fresh:
+            model_options = dict(
+                system_prompt=initial_assembled.system_prompt,
+                user_prompt=initial_assembled.user_prompt,
+                history=initial_assembled.history,
+                tools=sliced_tools,
+                tool_choice=pinned_tool,
+                agent_id=(
+                    "voice"
+                    if voice_mode and (not active_agents or active_agents[0] == "auto")
+                    else (active_agents[0] if active_agents else "auto")
+                ),
+                provider_override=provider_override,
+                model_override=model_override,
+                context_builder=_build_for_spec,
+            )
+            if agent_v2_enabled() and (fresh or sliced_tools):
+                from app.services.agent_runtime.native_turn import native_turn
+
+                forced = None
+                if fresh:
+                    forced = {"name": "web_search", "arguments": {"query": clean_prompt}}
+                    model_options["tools"] = [{"function": {"name": "web_search"}}]
+                    model_options["tool_choice"] = None
+                llm_res = await native_turn(
+                    scope=active_scope,
+                    run_id=handle.run.id,
+                    conversation_id=session_id,
+                    text=clean_prompt,
+                    options=model_options,
+                    generate=lambda **kwargs: call_llm(db, redis_client, **kwargs),
+                    execute=lambda batch: _execute_tool_batch(
+                        db,
+                        redis_client,
+                        handle,
+                        calls=batch,
+                        prompt=clean_prompt,
+                        browser_provider_choice=browser_provider,
+                        disconnect_check=disconnect_check,
+                        scope=active_scope,
+                    ),
+                    check=lambda: _assert_not_cancelled(redis_client, handle, disconnect_check),
+                    allowed=allowed_tool,
+                    read_names=_READ_ONLY_TOOLS,
+                    project=_project_tool_result,
+                    outputs=tool_outputs,
+                    temporary=is_temporary or not save_messages,
+                    forced=forced,
+                )
+            elif fresh:
                 # Supply the read directly. Search content never gets access to write tools.
                 sliced_tools = None
                 llm_res = {
@@ -3006,23 +3085,26 @@ async def run_neural_turn(
                     "tool_calls": [{"name": "web_search", "arguments": {"query": clean_prompt}}],
                 }
             else:
-                llm_res = await call_llm(
-                    db,
-                    redis_client,
-                    system_prompt=initial_assembled.system_prompt,
-                    user_prompt=initial_assembled.user_prompt,
-                    history=initial_assembled.history,
-                    tools=sliced_tools,
-                    tool_choice=pinned_tool,
-                    agent_id=(
-                        "voice"
-                        if voice_mode and (not active_agents or active_agents[0] == "auto")
-                        else (active_agents[0] if active_agents else "auto")
-                    ),
-                    provider_override=provider_override,
-                    model_override=model_override,
-                    context_builder=_build_for_spec,
-                )
+                if agent_v2_enabled() and not sliced_tools and 0 < len(clean_prompt) <= 32000:
+                    from app.services.agent_runtime.conversation import direct_turn
+
+                    llm_res = await direct_turn(
+                        db,
+                        redis_client,
+                        scope=active_scope,
+                        run_id=handle.run.id,
+                        session_id=session_id,
+                        temporary=is_temporary or not save_messages,
+                        voice=voice_mode,
+                        text=clean_prompt,
+                        generate=call_llm,
+                        check_cancel=lambda: _assert_not_cancelled(
+                            redis_client, handle, disconnect_check
+                        ),
+                        **model_options,
+                    )
+                else:
+                    llm_res = await call_llm(db, redis_client, **model_options)
             model_used = str(llm_res.get("model") or "deterministic")
             reply_text = str(llm_res.get("text") or "").strip()
             provider_unavailable = bool(llm_res.get("providerUnavailable"))
@@ -3062,7 +3144,7 @@ async def run_neural_turn(
             else:
                 tool_transcript: list[dict[str, Any]] = []
                 all_called_tools: set[str] = set()
-                max_rounds = 4
+                max_rounds = 0 if llm_res.get("runtime") == "v2" else 4
 
                 for step_idx in range(max_rounds):
                     await _assert_not_cancelled(redis_client, handle, disconnect_check)
@@ -3424,16 +3506,25 @@ async def run_neural_turn(
                 try_embedding=False,
             )
 
-        # Off-path skill suggestion: enqueue instead of blocking HTTP reply
+        # Off-path skill suggestion: honor save_messages and explicit WritePolicy denials,
+        # and always pass explicit (tenant_id, owner_id) into the worker job (AUD-07).
+        from app.services.agent_runtime.policy import (
+            extract_turn_prohibitions,
+            side_effect_allowed,
+        )
+
+        turn_policy = extract_turn_prohibitions(clean_prompt)
         has_substantial = any(
             k in compact_outputs for k in ("research", "notes", "browser", "proposals")
         )
         if (
-            not ack_active
+            save_messages
+            and not ack_active
             and not listening_suppress_memory
             and not is_temporary
             and memory_enabled
             and not no_write
+            and side_effect_allowed(turn_policy, "skill_suggestion")
             and len(clean_prompt) >= 18
             and (len(active_agents) >= 2 or has_substantial)
         ):
@@ -3444,6 +3535,8 @@ async def run_neural_turn(
                 compact_outputs,
                 handle.run.id,
                 session_id,
+                active_scope.tenant_id,
+                active_scope.owner_id,
             )
         skill_suggestion = None
 

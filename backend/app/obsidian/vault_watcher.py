@@ -77,7 +77,7 @@ async def delete_note_index(
         .where(
             KnowledgeEmbedding.tenantId == scope.tenant_id,
             KnowledgeEmbedding.ownerId == scope.owner_id,
-            KnowledgeEmbedding.sourceType == "obsidian",
+            KnowledgeEmbedding.sourceType.in_(("obsidian", "obsidian_note")),
             KnowledgeEmbedding.sourceRef == norm_rel,
             KnowledgeEmbedding.isActive.is_(True),
         )
@@ -346,11 +346,22 @@ async def sync_full_vault(db: AsyncSession, vault_path: str | Path) -> dict[str,
         except Exception as exc:
             errors.append(f"{norm_rel}: {exc}")
 
-    # Remove stale DB records whose files no longer exist on disk
-    existing_rows = (await db.execute(select(ObsidianNoteIndex.relativePath))).scalars().all()
+    # Remove stale DB records within the active account scope whose files no longer exist
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope()
+    existing_rows = (
+        (
+            await db.execute(
+                select(ObsidianNoteIndex.relativePath).where(*owned(ObsidianNoteIndex, scope))
+            )
+        )
+        .scalars()
+        .all()
+    )
     for rel_path in existing_rows:
         if rel_path not in seen_paths:
-            await delete_note_index(db, rel_path)
+            await delete_note_index(db, rel_path, tenant_id=scope.tenant_id)
             removed += 1
 
     return {

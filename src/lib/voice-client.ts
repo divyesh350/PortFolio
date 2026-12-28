@@ -276,7 +276,9 @@ export const voiceClient = {
       interrupt() {
         if (tok.mode === "eleven-convai") {
           ws.send(JSON.stringify({ type: "user_activity" }));
+          return;
         }
+        ws.send(JSON.stringify({ type: "cancel" }));
       },
       close() {
         ws.close();

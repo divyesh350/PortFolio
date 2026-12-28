@@ -64,7 +64,7 @@ VALID_STATUSES = frozenset(
         "forgotten",
     }
 )
-RECALLABLE_STATUSES = ("saved", "confirmed")
+RECALLABLE_STATUSES = ("saved", "confirmed", "ready")
 
 _SECRET_RE = re.compile(
     r"(?:"
@@ -763,6 +763,8 @@ async def _is_tombstoned(
     subject_key: str | None = None,
     source_message_id: str | None = None,
     session_id: str | None = None,
+    memory_id: str | None = None,
+    topic: str | None = None,
     item_created_at: datetime | None = None,
 ) -> bool:
     """Return True if a durable deletion tombstone blocks writing/resurrecting this item."""
@@ -779,6 +781,13 @@ async def _is_tombstoned(
         clauses.append(
             (MemoryTombstone.scope == "session") & (MemoryTombstone.targetKey == session_id)
         )
+    if memory_id:
+        clauses.append(
+            (MemoryTombstone.scope == "memory") & (MemoryTombstone.targetKey == memory_id)
+        )
+    topic_norm = _norm_text(topic) if topic else ""
+    if topic_norm:
+        clauses.append(MemoryTombstone.scope == "topic")
     if not clauses:
         return False
     rows = (
@@ -800,6 +809,10 @@ async def _is_tombstoned(
     if ref_time.tzinfo is None:
         ref_time = ref_time.replace(tzinfo=UTC)
     for row in rows:
+        if row.scope == "topic":
+            needle = _norm_text(row.targetKey or "")
+            if not needle or needle not in topic_norm:
+                continue
         cutoff = row.deletedBefore
         if cutoff.tzinfo is None:
             cutoff = cutoff.replace(tzinfo=UTC)
@@ -927,6 +940,7 @@ async def persist_turn_facts(
             subject_key=fact.subject_key,
             source_message_id=message_id,
             session_id=session_id,
+            topic=f"{fact.title} {fact.content}",
             item_created_at=created_at,
         ):
             skipped_count += 1
@@ -1051,9 +1065,7 @@ async def persist_turn_facts(
                 latest_active is not None
                 and fact.fact_type != "historical"
                 and not should_supersede
-                and not fact.subject_key.startswith("note.")
-                and not fact.subject_key.startswith("preference.")
-                and not fact.subject_key.startswith("goal.")
+                and _norm_text(latest_active.content) != norm_new
             )
             row_status = "needs_review" if (fact.needs_review or has_material_conflict) else "saved"
 

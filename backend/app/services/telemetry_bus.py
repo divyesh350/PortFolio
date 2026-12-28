@@ -419,10 +419,14 @@ async def attach_run(
     db: AsyncSession,
     redis_client: Redis | None,
     run_id: str,
+    *,
+    scope: AccountScope | None = None,
 ) -> TelemetryRunHandle | None:
-    """Reattach to an existing execution run and resume its event sequence."""
+    """Reattach to an existing scoped execution run and resume its event sequence."""
     run = await db.get(JarvisExecutionRun, run_id)
     if run is None:
+        return None
+    if scope is not None and (run.tenantId != scope.tenant_id or run.ownerId != scope.owner_id):
         return None
     handle = TelemetryRunHandle(db, redis_client, run)
     max_seq = await db.scalar(

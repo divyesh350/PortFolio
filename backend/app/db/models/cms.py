@@ -141,6 +141,8 @@ class ResumeDocument(Base):
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     fileName: Mapped[str] = mapped_column("fileName", String, nullable=False)
     mimeType: Mapped[str] = mapped_column(

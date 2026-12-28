@@ -6,7 +6,7 @@ from sqlalchemy import or_, select, update
 
 from app.core.utils import account_context
 from app.db.models.jarvis import KnowledgeEmbedding as K
-from app.db.session import get_db_manager
+from app.db.session import apply_rls_scope, get_db_manager
 from app.services.resume_service import EmbeddingError, embed
 
 
@@ -42,6 +42,7 @@ async def backfill_embeddings() -> None:
     for row in rows:
         with account_context(row.tenantId, row.ownerId):
             async with maker() as db:
+                await apply_rls_scope(db, tenant_id=row.tenantId, owner_id=row.ownerId)
                 try:
                     vec = await embed(db, row.content, title=row.title)
                     patch = dict(

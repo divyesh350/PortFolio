@@ -1,0 +1,256 @@
+"use client";
+
+/**
+ * @file tasks-workspace.tsx
+ * @description Dedicated `/tasks` workspace backed by scoped `GET /api/jarvis/tasks`,
+ *              cancel, and retry endpoints. Distinct from personal Life OS tasks.
+ */
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
+import { StatusPill } from "@/components/jarvis/shared/status-pill";
+import {
+  TaskListResponseSchema,
+  type TaskSummary,
+} from "@/lib/jarvis/contracts";
+
+const TABS = [
+  { key: "all", label: "All" },
+  { key: "running", label: "Active" },
+  { key: "queued", label: "Queued" },
+  { key: "waiting_input", label: "Waiting" },
+  { key: "succeeded", label: "Completed" },
+  { key: "failed", label: "Failed" },
+  { key: "cancelled", label: "Cancelled" },
+] as const;
+
+async function fetchTasks(state: string) {
+  const qs = state !== "all" ? `?state=${encodeURIComponent(state)}` : "";
+  const res = await fetch(`/api/jarvis/tasks${qs}`, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Unable to load tasks (HTTP ${res.status})`);
+  }
+  const raw: unknown = await res.json();
+  return TaskListResponseSchema.parse(raw);
+}
+
+export function TasksWorkspace() {
+  const [tab, setTab] = useState<string>("all");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+
+  const query = useQuery({
+    queryKey: ["jarvis", "tasks", tab],
+    queryFn: () => fetchTasks(tab),
+    refetchInterval: 60_000,
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: async (taskId: string) => {
+      const res = await fetch(
+        `/api/jarvis/tasks/${encodeURIComponent(taskId)}/cancel`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Cancel failed (HTTP ${res.status})`);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["jarvis", "tasks"] });
+    },
+    onError: (err: Error) => setActionError(err.message),
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: async (taskId: string) => {
+      const res = await fetch(
+        `/api/jarvis/tasks/${encodeURIComponent(taskId)}/retry`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Retry failed (HTTP ${res.status})`);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["jarvis", "tasks"] });
+    },
+    onError: (err: Error) => setActionError(err.message),
+  });
+
+  const items: TaskSummary[] = query.data?.items ?? [];
+
+  return (
+    <main className="mx-auto flex w-full max-w-[1680px] flex-col gap-6 p-4 md:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <JarvisHudNav />
+        <div className="flex items-center gap-2 font-mono text-xs text-cd-muted">
+          <span>Runtime: {query.data?.runtime ?? "—"}</span>
+          <button
+            type="button"
+            onClick={() => void query.refetch()}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-sm border border-cd-line bg-cd-surface px-3 text-cd-text hover:bg-cd-surface-2"
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <header className="space-y-1">
+        <h1 className="text-2xl font-semibold text-cd-text md:text-3xl">
+          Background Tasks
+        </h1>
+        <p className="text-sm text-cd-muted">
+          Durable specialist runs and leases. Personal goals and to-dos live in
+          Life OS.
+        </p>
+      </header>
+
+      <div
+        role="tablist"
+        aria-label="Filter background tasks"
+        className="flex flex-wrap gap-2"
+      >
+        {TABS.map((t) => {
+          const active = tab === t.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(t.key)}
+              className={`min-h-11 rounded-full border px-4 text-xs font-medium transition-colors ${
+                active
+                  ? "border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
+                  : "border-cd-line bg-cd-surface text-cd-muted hover:text-cd-text"
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-sm border border-cd-bad/50 bg-cd-surface px-4 py-3 text-sm text-cd-bad"
+        >
+          {actionError}
+        </div>
+      )}
+
+      {query.isLoading ? (
+        <div className="space-y-3" aria-busy="true">
+          <div className="h-24 animate-pulse rounded-lg border border-cd-line bg-cd-surface/40" />
+          <div className="h-24 animate-pulse rounded-lg border border-cd-line bg-cd-surface/40" />
+        </div>
+      ) : query.isError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-cd-bad/40 bg-cd-surface p-6 text-sm text-cd-text"
+        >
+          <p className="font-medium">Unable to load tasks</p>
+          <p className="mt-1 text-cd-muted">{query.error.message}</p>
+        </div>
+      ) : items.length === 0 ? (
+        <div className="rounded-lg border border-cd-line bg-cd-surface/60 p-8 text-center">
+          <p className="text-base font-medium text-cd-text">
+            No background tasks here
+          </p>
+          <p className="mt-1 text-sm text-cd-muted">
+            Ask JARVIS in Chat to run research or analysis in the background.
+          </p>
+        </div>
+      ) : (
+        <ul className="space-y-3">
+          {items.map((task) => {
+            const cancellable =
+              task.state === "queued" ||
+              task.state === "running" ||
+              task.state === "waiting_input";
+            const retryable =
+              query.data?.runtime === "v2" &&
+              task.kind.startsWith("specialist.") &&
+              (task.state === "failed" || task.state === "cancelled") &&
+              task.attempt < task.maxAttempts;
+            return (
+              <li
+                key={task.id}
+                className="flex flex-col gap-3 rounded-lg border border-cd-line bg-cd-surface p-4 md:flex-row md:items-center md:justify-between"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusPill state={task.state} />
+                    <span className="font-mono text-xs text-cd-muted">
+                      {task.agentId}
+                    </span>
+                    {task.phase && task.phase !== task.state && (
+                      <span className="font-mono text-xs text-cd-muted">
+                        {task.phase}
+                      </span>
+                    )}
+                    <span className="font-mono text-xs text-cd-faint">
+                      attempt {task.attempt}/{task.maxAttempts}
+                    </span>
+                    {task.heartbeatAt && task.state === "running" && (
+                      <span className="font-mono text-xs text-cd-faint">
+                        heartbeat{" "}
+                        {new Date(task.heartbeatAt).toLocaleTimeString(
+                          "en-IN",
+                          { timeZone: "Asia/Kolkata" },
+                        )}{" "}
+                        IST
+                      </span>
+                    )}
+                  </div>
+                  <p className="truncate text-base font-medium text-cd-text">
+                    {task.title}
+                  </p>
+                  {task.resultText && (
+                    <details className="mt-2 text-sm">
+                      <summary className="cursor-pointer">
+                        View research and sources
+                      </summary>
+                      <p className="mt-2 wrap-break-word whitespace-pre-wrap">
+                        {task.resultText}
+                      </p>
+                    </details>
+                  )}
+                  {task.errorSummary && (
+                    <p className="text-xs text-cd-bad">{task.errorSummary}</p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {cancellable && (
+                    <button
+                      type="button"
+                      aria-label={`Cancel ${task.title}`}
+                      disabled={cancelMutation.isPending}
+                      onClick={() => cancelMutation.mutate(task.id)}
+                      className="min-h-11 rounded-sm border border-cd-line bg-cd-surface-2 px-4 text-xs font-medium text-cd-text hover:bg-cd-surface-3 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {retryable && (
+                    <button
+                      type="button"
+                      aria-label={`Retry ${task.title}`}
+                      disabled={retryMutation.isPending}
+                      onClick={() => retryMutation.mutate(task.id)}
+                      className="min-h-11 rounded-sm border border-cd-line bg-cd-btn-bg px-4 text-xs font-medium text-cd-btn-ink hover:bg-cd-btn-bg-hover disabled:opacity-50"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </main>
+  );
+}

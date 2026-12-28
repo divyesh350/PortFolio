@@ -31,6 +31,7 @@ export default function ToolbarPanel({
   backgroundTasks,
 }: ChatWorkspace) {
   const contextDrawerOpen = useChatUiStore((s) => s.contextDrawerOpen);
+  const setTab = useChatUiStore((s) => s.setContextDrawerTab);
   const toggleContextDrawer = useChatUiStore((s) => s.toggleContextDrawer);
   const needsReviewCount = facts.filter(
     (f) => f.status === "needs_review",
@@ -142,7 +143,10 @@ export default function ToolbarPanel({
 
         <button
           type="button"
-          onClick={() => toggleContextDrawer()}
+          onClick={() => {
+            if (!contextDrawerOpen) setTab("agents");
+            toggleContextDrawer();
+          }}
           aria-pressed={contextDrawerOpen}
           className={cn(
             "inline-flex min-h-9 items-center gap-1 rounded-lg border px-2.5 font-mono text-3xs uppercase transition-colors",
@@ -152,7 +156,7 @@ export default function ToolbarPanel({
           )}
         >
           <PanelRightOpen className="size-3" aria-hidden="true" />
-          <span>Context</span>
+          <span>Work</span>
           {needsReviewCount > 0 || activeBgCount > 0 ? (
             <span className="ml-0.5 rounded-full bg-cd-surface-3 px-1.5 text-cd-text">
               {needsReviewCount + activeBgCount}

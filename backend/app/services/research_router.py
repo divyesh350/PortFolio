@@ -142,19 +142,27 @@ def _is_place_lookup_query(query: str) -> bool:
 
 
 def _is_local_business_query(query: str) -> bool:
-    """Return True only for genuine local business / lead-gen queries, not general 'in <year/topic>' queries."""
+    """Return True for genuine local business / lead-gen queries (incl. AI agencies in a city)."""
     if _LOCAL_DISCOVERY_RE.search(query):
         return True
     if _LOCAL_PLACE_NOUN_RE.search(query) and (
         _LOCATION_PREP_RE.search(query) or "local" in query.lower()
     ):
-        # Avoid hijacking "companies in fintech" or "business in 2026" unless it's clearly local/physical
+        # Reject temporal/macro queries ("companies in 2026", "trends in SaaS") while allowing
+        # concrete local service niches ("AI agencies in Bengaluru").
         return not re.search(
-            r"\b(?:20\d{2}|fintech|saas|ai|tech|market|trends?|industry)\b",
+            r"\bin\s+(?:20\d{2}|fintech|saas|tech|market|trends?|industry)\b",
             query,
             re.I,
         )
-    return False
+    return bool(
+        re.search(
+            r"\b(?:agenc(?:y|ies)|cafes?|restaurants?|clinics?|salons?|gyms?|baker(?:y|ies)|"
+            r"plumbers?|electricians?|studios?)\b.+\b(?:in|near|at|around)\b",
+            query,
+            re.I,
+        )
+    )
 
 
 class FirecrawlTool(ResearchTool):
@@ -305,6 +313,16 @@ _GENERIC_BUSINESS_NOUNS = {
     "companies",
     "lead",
     "leads",
+    "cafe",
+    "cafes",
+    "restaurant",
+    "restaurants",
+    "clinic",
+    "clinics",
+    "salon",
+    "salons",
+    "gym",
+    "gyms",
     "shop",
     "shops",
     "store",
@@ -416,7 +434,7 @@ class GooglePlacesTool(ResearchTool):
         words = q.split()
         if len(words) >= 3:
             return " ".join(words[:-1]), words[-1]
-        return q or query, "India"
+        return q or query, ""
 
     async def _lookup_place(self, db: AsyncSession, query: str) -> ResearchResult:
         places_key = await resolve_secret(db, "google_places")
@@ -708,7 +726,7 @@ class ResearchRouter:
         Main entry point. AI calls this. Router picks the right tool(s).
         """
         ctx = context or ResearchContext()
-        clean_query = query.strip()[:500]
+        clean_query = query.strip()[:1000]
 
         if not clean_query:
             return ResearchResult(

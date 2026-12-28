@@ -29,7 +29,38 @@ jobs:
       - name: TypeScript typecheck
         run: pnpm typecheck
       - name: Unit & eval suites
-        run: pnpm test:evals && pnpm test && pnpm test:e2e
+        run: pnpm test:evals && pnpm test && node --test tests/personal-chrome.test.mjs && pnpm test:e2e
+      - name: Production Next.js build
+        env:
+          NEXT_STANDALONE: "1"
+        run: pnpm build
+
+  connector:
+    name: Composio SDK and MCP compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - working-directory: backend
+        run: |
+          uv venv --python 3.12
+          uv pip install -r pyproject.toml -r requirements-composio.txt
+          uv pip check
+          .venv/bin/python -c "import httpx2; from composio import AsyncComposio, SESSION_PRESET_DIRECT_TOOLS; from mcp.client.streamable_http import streamable_http_client; from mcp.types import CallToolResult; assert {'structured_content', 'is_error'} <= CallToolResult.model_fields.keys()"
+
+  migration:
+    name: PostgreSQL fresh install, upgrade and restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/verify-db-migrations.sh
 
   backend:
     name: Backend (FastAPI / Ruff / Pytest)
@@ -48,9 +79,19 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 10
     env:
       AUTH_SECRET: jarvis-ci-ephemeral-secret-32chars
       JARVIS_TEST_POSTGRES_URL: postgresql+asyncpg://jarvis:jarvis@localhost:5432/jarvis
+      REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -62,6 +103,8 @@ jobs:
       - name: Sync backend dev dependencies
         working-directory: backend
         run: uv sync --frozen --extra dev
+      - name: Install media test dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - name: Verify backend (Ruff + Pytest)
         run: bash scripts/verify-backend.sh --check
 

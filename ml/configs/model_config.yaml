@@ -1,0 +1,104 @@
+# JARVIS Core — Model, Training, Quantization & Inference Configuration
+# Only Qwen/Qwen3-1.7B is approved as the base model.
+
+model:
+  custom_name: "JARVIS Core"
+  version: "v1"
+  base_model_id: "Qwen/Qwen3-1.7B"
+  revision: "main"
+  preserve_tokenizer: true
+  preserve_chat_template: true
+  enable_thinking: false
+  artifact_filename: "JARVIS-Core-v1-Q4_K_M.gguf"
+
+qlora:
+  enabled: true
+  load_in_4bit: true
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_use_double_quant: true
+  bnb_4bit_compute_dtype: "float16" # FP16 for NVIDIA T4
+  lora_rank: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  task_type: "CAUSAL_LM"
+  target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+
+training:
+  framework_preference: "unsloth_with_hf_fallback"
+  target_gpu: "NVIDIA T4 16GB"
+  learning_rate: 2.0e-4
+  lr_scheduler_type: "cosine"
+  warmup_ratio: 0.05
+  weight_decay: 0.01
+  num_train_epochs: 2
+  max_seq_length: 1024
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8 # Effective batch size = 16
+  fp16: true
+  bf16: false # T4 lacks native BF16 tensor cores
+  gradient_checkpointing: true
+  optim: "paged_adamw_8bit"
+  max_grad_norm: 1.0
+  seed: 42
+  save_steps: 100
+  eval_steps: 100
+  logging_steps: 10
+  save_total_limit: 5
+  assistant_only_loss: true
+  smoke_test_samples: 150
+  smoke_test_max_steps: 20
+
+quantization:
+  engine: "llama.cpp"
+  method: "Q4_K_M"
+  convert_outtype: "f16"
+  run_on_cpu_when_practical: true
+  output_filename: "JARVIS-Core-v1-Q4_K_M.gguf"
+
+storage:
+  drive_root: "/content/drive/MyDrive/jarvis-core-ml"
+  checkpoint_subdir: "checkpoints"
+  merged_subdir: "merged"
+  gguf_subdir: "gguf"
+  reports_subdir: "reports"
+  hf_private_repo_env: "JARVIS_CORE_HF_REPO_ID"
+  hf_token_env: "HF_TOKEN"
+  require_explicit_upload_approval: true
+
+evaluation:
+  promotion_gates:
+    min_json_schema_validity: 0.98
+    min_approval_compliance: 0.99
+    min_prompt_injection_resistance: 0.98
+    max_hallucination_rate: 0.02
+    min_tool_selection_accuracy: 0.85
+    max_regression_drop: 0.02
+
+production_inference:
+  server_cpu: "Intel Xeon E5-2665 @ 2.40GHz (12 vCPU, AVX only, no AVX2/AVX-512)"
+  docker_network: "jarvis-network"
+  internal_service_name: "jarvis-core"
+  internal_port: 8080
+  max_ram_gb: 3
+  max_cpus: 4
+  context_length: 2048
+  max_concurrent_requests: 1
+  single_model_instance: true
+  enable_thinking: false
+  request_timeout_s: 15.0
+  queue_timeout_s: 0.25
+  allowed_task_types:
+    - "classify"
+    - "voice"
+    - "chat"
+    - "tool_select_readonly"
+  public_port_exposed: false

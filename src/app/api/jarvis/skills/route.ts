@@ -1,30 +1,10 @@
-import { fetchFastApiJson } from "@/lib/fastapi-bridge";
-import { NextRequest, NextResponse } from "next/server";
+import { proxyRequestToFastApi } from "@/lib/fastapi-bridge";
+import { NextRequest } from "next/server";
 
 export async function GET(request: NextRequest) {
-  try {
-    const data = await fetchFastApiJson("/api/jarvis/skills", {
-      headers: { cookie: request.headers.get("cookie") || "" },
-    });
-    return NextResponse.json(data);
-  } catch {
-    return NextResponse.json({ error: "Failed" }, { status: 500 });
-  }
+  return proxyRequestToFastApi(request, "/api/jarvis/skills");
 }
 
 export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const data = await fetchFastApiJson("/api/jarvis/skills", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        cookie: request.headers.get("cookie") || "",
-      },
-      body: JSON.stringify(body),
-    });
-    return NextResponse.json(data, { status: 201 });
-  } catch {
-    return NextResponse.json({ error: "Failed" }, { status: 500 });
-  }
+  return proxyRequestToFastApi(request, "/api/jarvis/skills");
 }

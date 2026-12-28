@@ -68,7 +68,13 @@ export default function ProfilePanel({
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = "";
-                if (file) void analyzeResume(file);
+                if (
+                  file &&
+                  window.confirm(
+                    "Send extracted résumé text to a configured free AI provider for review? Contact details are filtered, but the text can still contain personal information.",
+                  )
+                )
+                  void analyzeResume(file);
               }}
             />
             {resumeBusy && (

@@ -85,6 +85,7 @@ async def get_today_overview(
         indexed_notes,
     ) = map(int, metrics)
 
+    pending_now = datetime.now(UTC)
     pending_proposals_rows = (
         (
             await db.execute(
@@ -93,9 +94,9 @@ async def get_today_overview(
                     JarvisProposal.tenantId == scope.tenant_id,
                     JarvisProposal.ownerId == scope.owner_id,
                     JarvisProposal.status == "pending",
+                    (JarvisProposal.expiresAt.is_(None) | (JarvisProposal.expiresAt > pending_now)),
                 )
                 .order_by(desc(JarvisProposal.createdAt))
-                .limit(10)
             )
         )
         .scalars()
@@ -176,7 +177,11 @@ async def get_today_overview(
     active_resume = (
         await db.execute(
             select(ResumeDocument)
-            .where(ResumeDocument.isActive.is_(True))
+            .where(
+                ResumeDocument.isActive.is_(True),
+                ResumeDocument.tenantId == scope.tenant_id,
+                ResumeDocument.ownerId == scope.owner_id,
+            )
             .order_by(ResumeDocument.version.desc())
             .limit(1)
         )
@@ -198,7 +203,7 @@ async def get_today_overview(
         .all()
     )
 
-    tools_snapshot = await build_connected_tools_snapshot(db)
+    tools_snapshot = await build_connected_tools_snapshot(db, scope=scope)
     telemetry_snapshot = await load_recent_snapshot(db, limit_events=40, scope=scope)
 
     orbit_items: list[dict[str, Any]] = [
@@ -500,7 +505,7 @@ async def get_today_overview(
             serialize_triage_item(g)
             for g in (
                 await db.execute(
-                    inbox_query()
+                    inbox_query(scope)
                     .where(
                         GmailTriageItem.requiresAttention.is_(True),
                         GmailTriageItem.status == "unread",

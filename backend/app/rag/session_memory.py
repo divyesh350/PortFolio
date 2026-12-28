@@ -118,6 +118,7 @@ async def distill_turn_memory(
         scope=active_scope,
         source_message_id=message_id,
         session_id=session_id,
+        topic=user_prompt,
         item_created_at=datetime.fromtimestamp(source_seq / 1000, UTC)
         if source_seq is not None
         else None,

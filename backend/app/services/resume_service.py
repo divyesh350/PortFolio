@@ -356,7 +356,7 @@ async def apply_resume_portfolio_sync(
 
 
 async def embed_resume_to_brain(db: AsyncSession, resume: ResumeDocument) -> int:
-    """Embed active resume summary into KnowledgeEmbedding (`isPublic=True`) and supersede old."""
+    """Embed active resume summary into KnowledgeEmbedding (`isPublic=False`) and supersede old."""
     scope = resolve_account_scope()
     await db.execute(
         update(KnowledgeEmbedding)
@@ -366,7 +366,7 @@ async def embed_resume_to_brain(db: AsyncSession, resume: ResumeDocument) -> int
             KnowledgeEmbedding.sourceType == "resume",
             KnowledgeEmbedding.isActive.is_(True),
         )
-        .values(isActive=False)
+        .values(isActive=False, isPublic=False)
     )
     vec = await generate_gemini_embedding(db, resume.summaryText)
     db.add(
@@ -380,7 +380,7 @@ async def embed_resume_to_brain(db: AsyncSession, resume: ResumeDocument) -> int
             sourceType="resume",
             sourceRef=resume.id,
             b2ObjectKey=resume.b2ObjectKey,
-            isPublic=True,
+            isPublic=False,
             embeddingModel=LOCKED_EMBEDDING_MODEL,
             dimensions=LOCKED_EMBEDDING_DIMS,
             isActive=True,

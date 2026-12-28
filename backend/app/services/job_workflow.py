@@ -40,7 +40,7 @@ import httpx
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import AccountScope, owned, resolve_account_scope
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import CandidateApplyProfile, JobApplication
 from app.services.ats_sources import enrich_listings
@@ -139,14 +139,17 @@ def _extract_company_and_role(raw_title: str, canonical_url: str) -> tuple[str, 
 
 
 async def get_active_resume_context(db: AsyncSession) -> dict[str, Any]:
-    """Load active resume metadata & verified skills cleanly without failing when absent."""
-    if resolve_account_scope() != AccountScope():
-        return {"hasResume": False, "version": None, "skills": [], "summary": ""}
+    """Load scoped active resume metadata & verified skills cleanly without failing when absent."""
+    scope = resolve_account_scope()
     try:
         resume = (
             await db.execute(
                 select(ResumeDocument)
-                .where(ResumeDocument.isActive.is_(True))
+                .where(
+                    ResumeDocument.isActive.is_(True),
+                    ResumeDocument.tenantId == scope.tenant_id,
+                    ResumeDocument.ownerId == scope.owner_id,
+                )
                 .order_by(ResumeDocument.version.desc())
                 .limit(1)
             )
@@ -223,6 +226,8 @@ def score_job_match(
     location: str | None,
     work_mode: str | None,
     readiness: dict[str, Any],
+    posted: datetime | None = None,
+    salary: str | None = None,
 ) -> tuple[int, list[str]]:
     """Compute explainable 0-100 suitability score and grounded match reasons."""
     haystack = f"{role} {company} {snippet} {location or ''}".lower()
@@ -246,7 +251,7 @@ def score_job_match(
         score += skill_pts
         reasons.append(f"Matches profile skills: {', '.join(matched_skills[:5])}")
     else:
-        reasons.append("Title match present; review full JD for specific stack alignment")
+        reasons.append("No profile skills confirmed in the listing excerpt")
 
     pref_locs = [
         str(loc).strip().lower()
@@ -261,6 +266,14 @@ def score_job_match(
         score += 10
         reasons.append("Matches preferred location")
 
+    if posted is None:
+        reasons.append("Posting date unavailable")
+    else:
+        published = posted if posted.tzinfo else posted.replace(tzinfo=UTC)
+        if datetime.now(UTC) - published > timedelta(days=45):
+            score -= 15
+            reasons.append("Posted over 45 days ago. Check that applications are still open.")
+    reasons.append(f"Listed compensation: {salary[:150]}" if salary else "Compensation not listed")
     return min(98, max(20, score)), reasons
 
 
@@ -278,6 +291,11 @@ def serialize_job_application(row: JobApplication) -> dict[str, Any]:
         "salaryRange": row.salaryRange,
         "matchScore": row.matchScore,
         "matchReasons": row.matchReasonsJson if isinstance(row.matchReasonsJson, list) else [],
+        "missingSkills": [
+            r.replace("Missing skill: ", "").strip()
+            for r in (row.matchReasonsJson if isinstance(row.matchReasonsJson, list) else [])
+            if isinstance(r, str) and r.startswith("Missing skill:")
+        ],
         "postingDate": row.postingDate.isoformat() if row.postingDate else None,
         "possiblyStale": (datetime.now(UTC) - row.postingDate) > timedelta(days=45)
         if row.postingDate
@@ -412,6 +430,8 @@ async def discover_and_rank_jobs(
             location=location,
             work_mode=work_mode,
             readiness=readiness,
+            posted=item.get("postingDate"),
+            salary=salary,
         )
 
         if compare_resume:

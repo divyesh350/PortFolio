@@ -46,6 +46,7 @@
   --color-cd-btn-bg-hover: var(--cd-btn-bg-hover);
   --color-cd-signal: var(--cd-signal);
   --color-cd-ok: var(--cd-ok);
+  --color-cd-warn: var(--cd-warn);
   --color-cd-bad: var(--cd-bad);
 
   /* Typography */

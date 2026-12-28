@@ -30,6 +30,7 @@ from app.api.browser_routes.stream import router as stream_router
 from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.api.personal_chrome import (
     DesktopRequest,
+    chrome_status,
     desktop_request,
     pairing_code,
     personal_turn,
@@ -61,6 +62,13 @@ class CopilotTurnRequest(BaseModel):
     pendingUrl: str | None = None
     pendingInstruction: str | None = None
     history: list[dict[str, str]] = []
+
+
+@router.get("/personal-chrome/status")
+async def desktop_status(request: Request, user: SignedInAdmin):
+    if request.headers.get("sec-fetch-site") not in (None, "same-origin"):
+        raise HTTPException(403, "Use JARVIS.")
+    return await chrome_status(get_redis(request), user)
 
 
 @router.post("/personal-chrome/code")

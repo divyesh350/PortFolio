@@ -53,7 +53,7 @@ export default function CopilotPanel({
                 }`}
               >
                 {m.needsInput ? (
-                  <div className="text-cd-warn mb-1 font-mono text-3xs tracking-label uppercase">
+                  <div className="mb-1 font-mono text-3xs tracking-label text-cd-warn uppercase">
                     Input Needed
                     {m.missingFields?.length
                       ? ` · ${m.missingFields.join(", ")}`

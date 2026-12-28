@@ -148,38 +148,42 @@ async def hybrid_retrieve(
         except (SQLAlchemyError, OSError) as exc:
             logger.warning("Vector query skipped: %s", type(exc).__name__)
 
-    # 2. Weighted title + content full-text + trigram lexical search
+    # 2. Weighted title + content full-text + trigram lexical search (nested savepoint so errors don't abort tx)
+    import contextlib
+
+    savepoint = db.begin_nested() if hasattr(db, "begin_nested") else contextlib.nullcontext()
     try:
-        lex_rows = (
-            await db.execute(
-                text(
-                    f"""
-                    SELECT id, title, content, category, "sourceType", "sourceRef", "isPublic",
-                           GREATEST(
-                               ts_rank(
-                                   setweight(to_tsvector('english', COALESCE(title, '')), 'A')
-                                   || setweight(to_tsvector('english', content), 'B'),
-                                   websearch_to_tsquery('english', :terms)
-                               ),
-                               COALESCE(similarity(COALESCE(title, '') || ' ' || content, :q), 0)
-                           ) AS lex_score
-                    FROM "KnowledgeEmbedding"
-                    WHERE {where_sql}
-                      AND (
-                          (
-                              setweight(to_tsvector('english', COALESCE(title, '')), 'A')
-                              || setweight(to_tsvector('english', content), 'B')
-                          ) @@ websearch_to_tsquery('english', :terms)
-                          OR content ILIKE :like_q
-                          OR COALESCE(title, '') ILIKE :like_q
-                      )
-                    ORDER BY lex_score DESC
-                    LIMIT :limit
-                    """
-                ),
-                {**params, "like_q": f"%{clean_query[:80]}%"},
-            )
-        ).fetchall()
+        async with savepoint:
+            lex_rows = (
+                await db.execute(
+                    text(
+                        f"""
+                        SELECT id, title, content, category, "sourceType", "sourceRef", "isPublic",
+                               GREATEST(
+                                   ts_rank_cd(
+                                       setweight(to_tsvector('english', COALESCE(title, '')), 'A')
+                                       || setweight(to_tsvector('english', content), 'B'),
+                                       websearch_to_tsquery('english', :terms)
+                                   ),
+                                   COALESCE(similarity(COALESCE(title, '') || ' ' || content, :q), 0)
+                               ) AS lex_score
+                        FROM "KnowledgeEmbedding"
+                        WHERE {where_sql}
+                          AND (
+                              (
+                                  setweight(to_tsvector('english', COALESCE(title, '')), 'A')
+                                  || setweight(to_tsvector('english', content), 'B')
+                              ) @@ websearch_to_tsquery('english', :terms)
+                              OR content ILIKE :like_q
+                              OR COALESCE(title, '') ILIKE :like_q
+                          )
+                        ORDER BY lex_score DESC
+                        LIMIT :limit
+                        """
+                    ),
+                    {**params, "like_q": f"%{clean_query[:80]}%"},
+                )
+            ).fetchall()
         for rank, row in enumerate(lex_rows, start=1):
             boost = _SOURCE_PRIORITY.get(str(row.sourceType), 1.0)
             scores[row.id] = scores.get(row.id, 0.0) + (boost / (RRF_K + rank))

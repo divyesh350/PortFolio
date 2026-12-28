@@ -153,6 +153,11 @@ def compile_task_review_graph(checkpointer: Any | None = None) -> Any:
     return builder.compile(checkpointer=checkpointer or InMemorySaver())
 
 
+def get_checkpointer() -> Any | None:
+    """Return the shared process-lifetime LangGraph checkpointer when available."""
+    return CHECKPOINTER
+
+
 def is_durable_review_available() -> bool:
     return langgraph_task_review_enabled() and not DURABLE_REVIEW_UNAVAILABLE and GRAPH is not None
 
@@ -193,6 +198,7 @@ async def start_graph_runtime(
         )
         await POOL.open(wait=True, timeout=5.0)
         CHECKPOINTER = AsyncPostgresSaver(POOL)
+        await CHECKPOINTER.setup()
         GRAPH = compile_task_review_graph(CHECKPOINTER)
     except Exception as exc:
         if POOL is not None:
@@ -250,9 +256,12 @@ async def issue_thread_for_proposal(
         or str(payload.get("operation") or "") != "create"
     ):
         return None
-    scope = resolve_account_scope()
+    scope = AccountScope(
+        tenant_id=proposal.tenantId or resolve_account_scope().tenant_id,
+        owner_id=proposal.ownerId or resolve_account_scope().owner_id,
+    )
     thread = JarvisWorkflowThread(
-        threadId=secrets.token_urlsafe(24),
+        threadId=f"task_review:{scope.tenant_id}:{scope.owner_id}:{secrets.token_urlsafe(18)}",
         tenantId=scope.tenant_id,
         ownerId=scope.owner_id,
         sessionId=proposal.sessionId,
@@ -445,12 +454,14 @@ async def resume_thread_after_decision(
 async def recover_pending_task_reviews(
     db: AsyncSession, *, limit: int = 20
 ) -> list[dict[str, Any]]:
-    """Recover interrupted reviews and retry pending read-back without another write."""
+    """Recover interrupted reviews, paused expired proposals, and pending read-backs."""
     if not langgraph_task_review_enabled() or DURABLE_REVIEW_UNAVAILABLE:
         return []
+    from app.db.session import apply_rls_scope
+
     stmt = (
         select(JarvisWorkflowThread)
-        .where(JarvisWorkflowThread.status.in_(("resume_pending", "readback_pending")))
+        .where(JarvisWorkflowThread.status.in_(("resume_pending", "readback_pending", "paused")))
         .order_by(JarvisWorkflowThread.updatedAt.asc())
         .limit(limit)
     )
@@ -459,6 +470,8 @@ async def recover_pending_task_reviews(
     threads = (await db.execute(stmt)).scalars().all()
     outcomes: list[dict[str, Any]] = []
     for thread in threads:
+        scope = AccountScope(thread.tenantId, thread.ownerId)
+        await apply_rls_scope(db, tenant_id=scope.tenant_id, owner_id=scope.owner_id)
         proposal = (
             await db.execute(
                 select(JarvisProposal).where(
@@ -474,14 +487,30 @@ async def recover_pending_task_reviews(
             await db.flush()
             outcomes.append({"threadId": thread.threadId, "status": "reconcile"})
             continue
-        action = "reject" if proposal.status == "rejected" else "approve"
+        # Only sweep paused threads if their proposal already exited pending.
+        if thread.status == "paused" and proposal.status == "pending":
+            continue
+        if thread.status == "paused" and proposal.status in {
+            "expired",
+            "invalidated",
+            "rejected",
+            "cancelled",
+        }:
+            thread.status = "resume_pending"
+        status_to_action = {
+            "rejected": "reject",
+            "expired": "expire",
+            "invalidated": "cancel",
+            "cancelled": "cancel",
+        }
+        action = status_to_action.get(str(proposal.status or "").lower(), "approve")
         resumed = await resume_thread_after_decision(
             db,
             proposal=proposal,
-            decision_id=thread.decisionId or proposal.id,
+            decision_id=thread.decisionId or f"recover:{proposal.id}:{proposal.status}",
             action=action,
             revision=int(proposal.revision or 1),
-            scope=AccountScope(thread.tenantId, thread.ownerId),
+            scope=scope,
         )
         if resumed is not None:
             outcomes.append(resumed)

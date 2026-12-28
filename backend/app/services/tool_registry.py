@@ -31,7 +31,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.utils import owned
+from app.core.utils import AccountScope, owned, resolve_account_scope
 from app.db.models.jarvis import (
     BrowserProviderConfig,
     BrowserSession,
@@ -57,8 +57,12 @@ from app.services.secrets import get_secret_status_map
 from app.services.skill_queries import count_owned_skills
 
 
-async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
+async def build_connected_tools_snapshot(
+    db: AsyncSession, *, scope: AccountScope | None = None
+) -> dict[str, Any]:
     """Build real-time status & run telemetry for every JARVIS tool connector."""
+
+    active_scope = scope or resolve_account_scope()
     settings = get_settings()
     now = datetime.now(UTC)
     day_start = now - timedelta(hours=24)
@@ -91,7 +95,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
     )
 
     jarvis_settings = (
-        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings, active_scope)))
     ).scalar_one_or_none()
 
     # Counts from DB
@@ -251,7 +255,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
                 .where(
                     TelegramLink.verifiedAt.is_not(None),
                     TelegramLink.revokedAt.is_(None),
-                    *owned(TelegramLink),
+                    *owned(TelegramLink, active_scope),
                 )
             )
             or 0

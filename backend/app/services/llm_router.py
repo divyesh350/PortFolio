@@ -329,9 +329,24 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
     ),
     ModelSpec("nvidia", "qwen/qwen4-35b-a3b", "Qwen4 35B", "free", 90, False, False),
     ModelSpec("nvidia", "nvidia/nemotron-3.5-bolt-e4b", "Nemotron Bolt", "free", 82, False, False),
+    # Optional single-instance local JARVIS Core (Q4_K_M on internal AVX llama.cpp server).
+    # write_safe=False ensures backend write-gated calls stay on verified cloud models.
+    ModelSpec(
+        "local",
+        "jarvis-core-v1",
+        "JARVIS Core v1 (Local Q4_K_M)",
+        "free",
+        78,
+        supports_tools=False,
+        write_safe=False,
+        is_reasoning=False,
+        context_window=2_048,
+        supports_streaming=False,
+    ),
 )
 
 PROVIDER_LABELS: dict[str, str] = {
+    "local": "JARVIS Core (Local)",
     "gemini": "Google Gemini",
     "groq": "Groq Cloud",
     "openrouter": "OpenRouter",
@@ -345,8 +360,13 @@ PROVIDER_LABELS: dict[str, str] = {
 
 async def get_configured_provider_keys(db: AsyncSession | None) -> dict[str, str]:
     """Return map of provider -> API key for all configured LLM providers."""
-    raw = await resolve_many_secrets(db, list(PROVIDER_LABELS.keys()))
-    return {k: v for k, v in raw.items() if v}
+    raw = await resolve_many_secrets(db, [k for k in PROVIDER_LABELS if k != "local"])
+    keys = {k: v for k, v in raw.items() if v}
+    from app.services.local_inference import local_base_url, local_inference_enabled
+
+    if local_inference_enabled() and local_base_url():
+        keys["local"] = "local-internal"
+    return keys
 
 
 async def list_available_models(db: AsyncSession | None) -> dict[str, Any]:
@@ -539,6 +559,10 @@ async def select_candidate_models(
         for m in pool
         if not await _is_in_cooldown(redis_client, m.provider, m.model_id)
         and not await _is_in_cooldown(redis_client, m.provider, "*")
+        and (
+            redis_client is None
+            or await provider_has_tpm_headroom(redis_client, m.provider, m.model_id)
+        )
     ]
     prefs = (
         TASK_PROFILES[task_type][0]
@@ -789,6 +813,7 @@ async def _invoke_gemini(
     temperature: float = 0.25,
     on_token: Callable[[str], Awaitable[None]] | None = None,
     json_schema: dict[str, Any] | None = None,
+    timeout_s: float = 8.0,
 ) -> dict[str, Any]:
     contents: list[dict[str, Any]] = []
     for m in messages:
@@ -840,7 +865,7 @@ async def _invoke_gemini(
         )
         chunks: list[str] = []
         async with client.stream(
-            "POST", stream_url, headers={"x-goog-api-key": api_key}, json=body, timeout=8.0
+            "POST", stream_url, headers={"x-goog-api-key": api_key}, json=body, timeout=timeout_s
         ) as resp:
             resp.raise_for_status()
             async for raw_line in resp.aiter_lines():
@@ -865,7 +890,7 @@ async def _invoke_gemini(
         return {"text": "".join(chunks).strip(), "tool_calls": [], "streamed": bool(chunks)}
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
-    resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=8.0)
+    resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=timeout_s)
     resp.raise_for_status()
     data = resp.json()
 
@@ -905,6 +930,7 @@ async def _invoke_anthropic(
     tool_choice: str | dict[str, Any] | None = None,
     max_tokens: int = 1200,
     temperature: float = 0.25,
+    timeout_s: float = 8.0,
 ) -> dict[str, Any]:
     anth_msgs = [
         {
@@ -939,7 +965,7 @@ async def _invoke_anthropic(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
         json=body,
-        timeout=8.0,
+        timeout=timeout_s,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -1035,6 +1061,11 @@ async def call_llm(
         candidates = [
             m for m in candidates if m.model_id in TASK_PROFILES["public"][0] and m.tier == "free"
         ]
+    # Keep local JARVIS Core strictly on validated everyday non-reasoning tasks.
+    from app.services.local_inference import LOCAL_SAFE_TASKS, local_base_url
+
+    if eff_task not in LOCAL_SAFE_TASKS or has_write_tools:
+        candidates = [spec for spec in candidates if spec.provider != "local"]
     if free_only:
         candidates = [spec for spec in candidates if spec.tier == "free"]
     if not candidates:
@@ -1049,6 +1080,7 @@ async def call_llm(
         }
 
     base_urls = {
+        "local": local_base_url(),
         "groq": "https://api.groq.com/openai/v1",
         "openrouter": "https://openrouter.ai/api/v1",
         "mistral": "https://api.mistral.ai/v1",
@@ -1107,7 +1139,7 @@ async def call_llm(
             user_text = user_text[:keep]
         return sys_text, user_text, hist
 
-    for spec in candidates[:4]:
+    for spec in candidates[:6]:
         if time.monotonic() >= deadline:
             break
         if await _is_in_cooldown(redis_client, spec.provider, "*"):
@@ -1139,7 +1171,22 @@ async def call_llm(
                 async with asyncio.timeout(
                     _attempt_timeout_for(spec.provider, remaining, task_type=eff_task)
                 ):
-                    if spec.provider == "gemini":
+                    if spec.provider == "local":
+                        from app.services.local_inference import invoke_local_chat
+
+                        local_res = await invoke_local_chat(
+                            messages=messages_oa,
+                            model_id=spec.model_id,
+                            max_tokens=eff_max_tokens,
+                            temperature=eff_temp,
+                            timeout_s=http_timeout,
+                            expect_json=bool(json_schema),
+                        )
+                        if local_res is None:
+                            # Overload, timeout, or invalid output -> fall back cleanly to cloud
+                            break
+                        res = local_res
+                    elif spec.provider == "gemini":
                         res = await _invoke_gemini(
                             api_key=api_key,
                             model_id=spec.model_id,
@@ -1151,6 +1198,7 @@ async def call_llm(
                             temperature=eff_temp,
                             on_token=track_token if on_token else None,
                             json_schema=json_schema,
+                            timeout_s=http_timeout,
                         )
                     elif spec.provider == "anthropic":
                         res = await _invoke_anthropic(
@@ -1162,6 +1210,7 @@ async def call_llm(
                             tool_choice=tool_choice,
                             max_tokens=eff_max_tokens,
                             temperature=eff_temp,
+                            timeout_s=http_timeout,
                         )
                     else:
                         extra = (

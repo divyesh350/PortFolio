@@ -22,8 +22,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml ./
+COPY requirements-composio.txt ./
+ARG INSTALL_COMPOSIO=false
 ARG INSTALL_PLAYWRIGHT=false
 RUN pip install --upgrade pip && pip install . \
+    && if [ "$INSTALL_COMPOSIO" = "true" ]; then pip install -r requirements-composio.txt && pip check; fi \
     && if [ "$INSTALL_PLAYWRIGHT" = "true" ]; then \
          pip install ".[browser]" && playwright install --with-deps chromium && \
          if [ "$(dpkg --print-architecture)" = "amd64" ]; then playwright install chrome; fi && \

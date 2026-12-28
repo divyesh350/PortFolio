@@ -122,6 +122,13 @@ model KnowledgeEmbedding {
   embeddingAttempts Int @default(0)
   embeddingRetryAt DateTime? @db.Timestamptz(6)
   ingestStatus    String                      @default("ready")
+  domain          String?
+  canonicalKey    String?
+  normalizedValue String?
+  supersedesId    String?
+  evidenceRef     String?
+  sensitivity     String                      @default("normal")
+  visibility      String                      @default("private")
   isPublic        Boolean                     @default(false)
   embeddingModel  String                      @default("gemini-embedding-2")
   dimensions      Int                         @default(768)
@@ -181,6 +188,8 @@ model JarvisChatSession {
 
 model JarvisMessage {
   id                String             @id @default(cuid())
+  tenantId          String?
+  ownerId           String?
   sessionId         String?
   role              String
   content           String
@@ -942,6 +951,8 @@ model SessionVaultEntry {
 
 model ResumeDocument {
   id          String   @id @default(cuid())
+  tenantId    String?
+  ownerId     String?
   version     Int
   fileName    String
   mimeType    String   @default("application/pdf")
@@ -1328,24 +1339,38 @@ model DurableTaskRun {
   tenantId               String
   ownerId                String
   sessionId              String?
+  conversationId         String?
+  agentId                String?
   parentRunId            String?
+  retryOfId              String?
   originRevision         Int?
   kind                   String
   title                  String
+  objectiveJson          Json?
+  policyJson             Json?
+  idempotencyKey         String?
   status                 String              @default("queued")
   phase                  String?
   revision               Int                 @default(1)
+  attempt                Int                 @default(0)
+  maxAttempts            Int                 @default(3)
   fenceToken             BigInt              @default(0)
   leaseOwner             String?
   leaseExpiresAt         DateTime?
+  heartbeatAt            DateTime?           @db.Timestamptz(6)
+  startedAt              DateTime?           @db.Timestamptz(6)
+  finishedAt             DateTime?           @db.Timestamptz(6)
+  cancelRequestedAt      DateTime?           @db.Timestamptz(6)
   filtersJson            Json?
   prohibitionsJson       Json?
   countersJson           Json?
+  resultRef              String?
   lastVerifiedArtifactId String?
   lastVerifiedAt         DateTime?
   lastCheckpointJson     Json?
   errorCode              String?
   errorMessage           String?
+  errorSummary           String?
   enqueueConfirmedAt     DateTime?
   createdAt              DateTime            @default(now())
   updatedAt              DateTime            @updatedAt
@@ -1355,8 +1380,110 @@ model DurableTaskRun {
   activeSessions         JarvisChatSession[] @relation("SessionActiveTaskRun")
 
   @@index([tenantId, ownerId, sessionId, createdAt])
+  @@index([tenantId, ownerId, status, createdAt])
   @@index([status, enqueueConfirmedAt, leaseExpiresAt])
   @@index([parentRunId])
+}
+
+model JarvisEventJournal {
+  id             String   @id @default(cuid())
+  seq            BigInt   @default(autoincrement())
+  tenantId       String
+  ownerId        String
+  runId          String?
+  taskId         String?
+  conversationId String?
+  eventType      String
+  payloadJson    Json     @default("{}")
+  occurredAt     DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([seq])
+  @@index([tenantId, ownerId, seq])
+  @@index([tenantId, ownerId, runId, seq])
+  @@index([occurredAt])
+}
+
+model JarvisOutboxEvent {
+  id             String    @id @default(cuid())
+  tenantId       String
+  ownerId        String
+  aggregateType  String
+  aggregateId    String
+  jobName        String
+  payloadJson    Json      @default("{}")
+  idempotencyKey String    @unique
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  availableAt    DateTime  @default(now()) @db.Timestamptz(6)
+  claimedBy      String?
+  leaseExpiresAt DateTime? @db.Timestamptz(6)
+  lastError      String?
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  processedAt    DateTime? @db.Timestamptz(6)
+
+  @@index([status, availableAt])
+  @@index([tenantId, ownerId, aggregateId])
+}
+
+model JarvisEvidenceRecord {
+  id           String    @id @default(cuid())
+  tenantId     String
+  ownerId      String
+  runId        String
+  taskId       String?
+  toolCallId   String?
+  provider     String?
+  sourceKind   String
+  sourceTitle  String
+  sourceUrl    String?
+  observedAt   DateTime  @db.Timestamptz(6)
+  excerpt      String?
+  fieldIdsJson Json      @default("[]")
+  contentHash  String
+  expiresAt    DateTime? @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([tenantId, ownerId, runId])
+  @@index([expiresAt])
+}
+
+model JarvisAgentConfig {
+  id                      String   @id @default(cuid())
+  tenantId                String
+  ownerId                 String
+  slug                    String
+  name                    String
+  purpose                 String
+  instructions            String   @default("")
+  allowedCapabilitiesJson Json     @default("[]")
+  memoryScope             String   @default("owner_shared")
+  preferredModelMode      String   @default("auto")
+  browserProfileId        String?
+  scheduleRef             String?
+  isEnabled               Boolean  @default(true)
+  isBuiltin               Boolean  @default(false)
+  version                 Int      @default(1)
+  createdAt               DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt               DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([tenantId, ownerId, slug])
+  @@index([tenantId, ownerId, isEnabled])
+}
+
+model RoutineOccurrence {
+  id              String    @id @default(cuid())
+  tenantId        String
+  ownerId         String
+  scheduleId      String
+  occurrenceKey   String    @unique
+  scheduledForUtc DateTime  @db.Timestamptz(6)
+  status          String    @default("pending")
+  runId           String?
+  errorCode       String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  finishedAt      DateTime? @db.Timestamptz(6)
+
+  @@index([tenantId, ownerId, scheduleId, scheduledForUtc])
 }
 
 model DurableTaskStep {

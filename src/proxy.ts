@@ -15,6 +15,8 @@ const JARVIS_PROTECTED_PREFIXES = [
   "/mail",
   "/brain",
   "/chat",
+  "/tasks",
+  "/agents",
   "/skills",
   "/artifacts",
   "/life-os",
