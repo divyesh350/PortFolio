@@ -33,9 +33,16 @@ async def check_gmail_message_receipt(db: AsyncSession, proposal: JarvisProposal
     if not proposal.tenantId or not proposal.ownerId:
         return None
     try:
-        access_token, _ = await get_valid_google_access_token(
-            db, scope=AccountScope(proposal.tenantId, proposal.ownerId)
-        )
+        savepoint = db.begin_nested() if hasattr(db, "begin_nested") else None
+        if savepoint is not None:
+            async with savepoint:
+                access_token, _ = await get_valid_google_access_token(
+                    db, scope=AccountScope(proposal.tenantId, proposal.ownerId)
+                )
+        else:
+            access_token, _ = await get_valid_google_access_token(
+                db, scope=AccountScope(proposal.tenantId, proposal.ownerId)
+            )
         if not access_token:
             return None
         query = quote(f"rfc822msgid:approval-{proposal.id}@jarvis.invalid", safe="")
