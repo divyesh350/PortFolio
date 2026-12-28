@@ -189,16 +189,17 @@ async def web_search(
     *,
     limit: int = 6,
     provider: str | None = None,
+    free_only: bool = False,
 ) -> dict[str, Any]:
     """Search the web via Firecrawl v2/v1, Tavily, or DuckDuckGo HTML fallback."""
     clean_q = query.strip()[:240]
-    if _prefers_firecrawl(clean_q, provider):
-        firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not free_only and _prefers_firecrawl(clean_q, provider):
+        firecrawl_key = None if free_only else await resolve_secret(db, "firecrawl")
         if firecrawl_key:
             fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
             if fc_res is not None:
                 return fc_res
-    tavily_key = await resolve_secret(db, "tavily")
+    tavily_key = None if free_only else await resolve_secret(db, "tavily")
     if tavily_key:
         try:
             client = get_http_client()
@@ -226,7 +227,7 @@ async def web_search(
         except httpx.HTTPError as exc:
             logger.warning("Tavily search error: %s", exc)
 
-    firecrawl_key = await resolve_secret(db, "firecrawl")
+    firecrawl_key = None if free_only else await resolve_secret(db, "firecrawl")
     if firecrawl_key:
         fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
         if fc_res is not None:
@@ -266,7 +267,7 @@ async def web_search(
     except httpx.HTTPError as exc:
         logger.warning("DuckDuckGo fallback search failed: %s", exc)
 
-    if not results:
+    if not results and not free_only:
         news_res = await search_news(db, clean_q, limit=limit)
         if news_res.get("results"):
             return news_res

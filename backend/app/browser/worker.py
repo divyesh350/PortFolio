@@ -229,53 +229,17 @@ async def run_specialist_graph_job(
     owner_id: str,
 ) -> dict[str, Any]:
     """Claim and execute a durable v2 specialist task with heartbeat lease and cancel checks."""
-    from datetime import UTC, datetime
-
     from app.core.utils import AccountScope
-    from app.services.agent_runtime.contracts import RuntimeEventType
-    from app.services.agent_runtime.task_service import (
-        claim_task,
-        emit_journal_event,
-        is_task_cancelled,
-    )
+    from app.services.agent_runtime.jobs import execute
 
-    redis_client = ctx.get("redis")
-    scope = AccountScope(tenant_id=tenant_id, owner_id=owner_id)
-    maker = get_db_manager().get_active_session_maker()
-    worker_id = f"worker:{task_id[:8]}"
     with account_context(tenant_id, owner_id):
-        async with maker() as db:
-            task = await claim_task(db, task_id=task_id, lease_owner=worker_id)
-            if task is None:
-                return {"status": "skipped", "taskId": task_id}
-            await emit_journal_event(
-                db,
-                redis_client,
-                scope=scope,
-                event_type=RuntimeEventType.TASK_UPDATED,
-                run_id=task.parentRunId or task.id,
-                task_id=task.id,
-                conversation_id=task.conversationId,
-                data={"state": "running", "phase": "starting", "title": task.title},
-            )
-            await db.commit()
-            if await is_task_cancelled(redis_client, scope, task.id):
-                task.status = "cancelled"
-                task.phase = "cancelled"
-                task.finishedAt = datetime.now(UTC)
-                await emit_journal_event(
-                    db,
-                    redis_client,
-                    scope=scope,
-                    event_type=RuntimeEventType.TASK_CANCELLED,
-                    run_id=task.parentRunId or task.id,
-                    task_id=task.id,
-                    conversation_id=task.conversationId,
-                    data={"state": "cancelled"},
-                )
-                await db.commit()
-                return {"status": "cancelled", "taskId": task.id}
-            return {"status": "running", "taskId": task.id}
+        status = await execute(
+            get_db_manager().get_active_session_maker(),
+            ctx.get("redis"),
+            AccountScope(tenant_id=tenant_id, owner_id=owner_id),
+            task_id,
+        )
+        return {"status": status, "taskId": task_id}
 
 
 class WorkerSettings:

@@ -32,6 +32,7 @@ export const TaskSummarySchema = z.object({
   phase: z.string().nullable().optional(),
   attempt: z.number().int().nonnegative().default(0),
   maxAttempts: z.number().int().positive().default(3),
+  resultText: z.string().nullable().optional(),
   resultRef: z.string().nullable().optional(),
   errorCode: z.string().nullable().optional(),
   errorSummary: z.string().nullable().optional(),

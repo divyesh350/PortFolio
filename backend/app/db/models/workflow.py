@@ -31,6 +31,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    FetchedValue,
     Float,
     ForeignKey,
     Index,
@@ -346,7 +347,9 @@ class JarvisEventJournal(Base):
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    seq: Mapped[int] = mapped_column(BigInteger, autoincrement=True, unique=True, nullable=False)
+    seq: Mapped[int] = mapped_column(
+        BigInteger, server_default=FetchedValue(), unique=True, nullable=False
+    )
     tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
     ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
     runId: Mapped[str | None] = mapped_column("runId", String, nullable=True)

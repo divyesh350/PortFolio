@@ -290,6 +290,15 @@ async def _scheduled_task_review_recovery() -> None:
             logger.error("Scheduled task review recovery failed: %s", type(exc).__name__)
 
 
+async def _dispatch_research():
+    from app.services.agent_runtime.jobs import dispatch
+    from app.services.feature_flags import agent_v2_enabled
+
+    if agent_v2_enabled():
+        maker = get_db_manager().get_active_session_maker()
+        await dispatch(maker, await _iter_active_scopes(maker), get_settings().redis_url)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown for DB pools, Redis, and APScheduler."""
@@ -311,6 +320,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from app.services.swarm.runner import sweep_swarms
 
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
+    scheduler.add_job(
+        _dispatch_research,
+        "interval",
+        seconds=5,
+        id="research_outbox",
+        max_instances=1,
+        coalesce=True,
+    )
     scheduler.add_job(
         sweep_tasks,
         "interval",

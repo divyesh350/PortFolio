@@ -171,6 +171,8 @@ export function TasksWorkspace() {
               task.state === "running" ||
               task.state === "waiting_input";
             const retryable =
+              query.data?.runtime === "v2" &&
+              task.kind === "specialist.research" &&
               (task.state === "failed" || task.state === "cancelled") &&
               task.attempt < task.maxAttempts;
             return (
@@ -191,6 +193,16 @@ export function TasksWorkspace() {
                   <p className="truncate text-base font-medium text-cd-text">
                     {task.title}
                   </p>
+                  {task.resultText && (
+                    <details className="mt-2 text-sm">
+                      <summary className="cursor-pointer">
+                        View research and sources
+                      </summary>
+                      <p className="mt-2 whitespace-pre-wrap break-words">
+                        {task.resultText}
+                      </p>
+                    </details>
+                  )}
                   {task.errorSummary && (
                     <p className="text-xs text-cd-bad">{task.errorSummary}</p>
                   )}

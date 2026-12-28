@@ -141,7 +141,16 @@ async def run_agent_turn(
 
     async def model_node(state: AgentState) -> dict[str, Any]:
         started = time.monotonic()
+        if state.get("error_code") == "BUDGET_EXCEEDED":
+            return {"outcome": "final"}
         decision = await model_fn(state)
+        if decision.get("outcome") in {"tool", "delegate"} and state["step_count"] + 1 >= max_steps:
+            return {
+                "outcome": "final",
+                "status": "partial",
+                "error_code": "BUDGET_EXCEEDED",
+                "final_text": "I reached the step limit before finishing.",
+            }
         timings["model_ms"] += (time.monotonic() - started) * 1000.0
         return {
             **decision,
@@ -182,7 +191,10 @@ async def run_agent_turn(
                 seq_invocations.append(inv)
 
         executed = []
-        if read_invocations:
+        if read_invocations and db is not None:
+            # A SQLAlchemy AsyncSession cannot run concurrent statements.
+            seq_invocations = read_invocations + seq_invocations
+        elif read_invocations:
             executed.extend(
                 await asyncio.gather(
                     *(invoke_tool(broker_ctx, inv, registry, receipts) for inv in read_invocations)
@@ -273,7 +285,10 @@ async def run_agent_turn(
         "max_steps": max_steps,
         "max_tool_calls": max_tool_calls,
     }
-    config = {"configurable": {"thread_id": scoped_thread_id(tenant_id, owner_id, run_id)}}
+    config = {
+        "recursion_limit": 2 * max_steps + 6,
+        "configurable": {"thread_id": scoped_thread_id(tenant_id, owner_id, run_id)},
+    }
     final_state = await compiled.ainvoke(initial_state, config=config)
 
     final_run_state = RunState(final_state.get("status", RunState.SUCCEEDED.value))

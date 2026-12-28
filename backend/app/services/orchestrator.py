@@ -1693,6 +1693,7 @@ async def run_neural_turn(
         delegate = (
             not ack_active
             and not no_write
+            and not is_temporary
             and not listening_completing
             and not listening_closing_reply
             and save_messages
@@ -1804,16 +1805,25 @@ async def run_neural_turn(
             }
         if tasks:
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            batch = await dispatch_batch(
-                db,
-                tasks,
-                session_id,
-                scope=active_scope,
-                originating_turn_id=user_msg_id,
-                constraints_by_kind={"Job Scout": turn_decision.constraints}
-                if turn_decision.constraints and len(tasks) == 1
-                else None,
-            )
+            from app.services.feature_flags import agent_v2_enabled
+
+            if agent_v2_enabled() and all(kind == "Research" for kind, _ in tasks):
+                from app.services.agent_runtime.jobs import queue_research
+
+                batch = await queue_research(
+                    db, active_scope, tasks, session_id, user_msg_id or handle.run.id, clean_prompt
+                )
+            else:
+                batch = await dispatch_batch(
+                    db,
+                    tasks,
+                    session_id,
+                    scope=active_scope,
+                    originating_turn_id=user_msg_id,
+                    constraints_by_kind={"Job Scout": turn_decision.constraints}
+                    if turn_decision.constraints and len(tasks) == 1
+                    else None,
+                )
             queued_count = len(batch.accepted)
             bg_notice_prefix = batch.notice
             task_id = batch.task_id("Job Scout")

@@ -256,6 +256,7 @@ async def claim_task(
     *,
     task_id: str,
     lease_owner: str,
+    scope: AccountScope,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> DurableTaskRun | None:
     """Atomically claim a queued or expired-lease task via compare-and-set."""
@@ -265,6 +266,10 @@ async def claim_task(
         update(DurableTaskRun)
         .where(
             DurableTaskRun.id == task_id,
+            DurableTaskRun.tenantId == scope.tenant_id,
+            DurableTaskRun.ownerId == scope.owner_id,
+            DurableTaskRun.kind == "specialist.research",
+            DurableTaskRun.attempt < DurableTaskRun.maxAttempts,
             DurableTaskRun.status.in_(("queued", "running")),
             DurableTaskRun.cancelRequestedAt.is_(None),
             (DurableTaskRun.leaseExpiresAt.is_(None) | (DurableTaskRun.leaseExpiresAt < now)),
@@ -290,6 +295,7 @@ async def heartbeat_task(
     *,
     task_id: str,
     lease_owner: str,
+    scope: AccountScope,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> bool:
     """Extend an active worker lease while honoring ownership fencing."""
@@ -298,8 +304,13 @@ async def heartbeat_task(
         update(DurableTaskRun)
         .where(
             DurableTaskRun.id == task_id,
+            DurableTaskRun.tenantId == scope.tenant_id,
+            DurableTaskRun.ownerId == scope.owner_id,
+            DurableTaskRun.kind == "specialist.research",
             DurableTaskRun.status == "running",
             DurableTaskRun.leaseOwner == lease_owner,
+            DurableTaskRun.leaseExpiresAt > now,
+            DurableTaskRun.cancelRequestedAt.is_(None),
         )
         .values(
             heartbeatAt=now,
@@ -320,7 +331,9 @@ async def cancel_task(
     """Request cooperative cancellation and persist terminal state for non-running tasks."""
     task = (
         await db.execute(
-            select(DurableTaskRun).where(
+            select(DurableTaskRun)
+            .with_for_update()
+            .where(
                 DurableTaskRun.id == task_id,
                 DurableTaskRun.tenantId == scope.tenant_id,
                 DurableTaskRun.ownerId == scope.owner_id,
@@ -333,6 +346,7 @@ async def cancel_task(
         return task
 
     now = datetime.now(UTC)
+    task.leaseOwner = task.leaseExpiresAt = None
     task.cancelRequestedAt = now
     task.status = "cancelled"
     task.phase = "cancelled"

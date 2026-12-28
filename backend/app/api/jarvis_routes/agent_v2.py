@@ -72,6 +72,11 @@ def _serialize_task(task: DurableTaskRun) -> dict[str, Any]:
         "phase": task.phase,
         "attempt": int(task.attempt or 0),
         "maxAttempts": int(task.maxAttempts or 3),
+        "resultText": task.lastCheckpointJson.get("reply")
+        if task.kind == "specialist.research"
+        and task.status == "completed"
+        and isinstance(task.lastCheckpointJson, dict)
+        else None,
         "resultRef": task.resultRef or task.lastVerifiedArtifactId,
         "errorCode": task.errorCode,
         "errorSummary": task.errorSummary or task.errorMessage,
@@ -289,7 +294,9 @@ async def retry_task_v2(
     scope = resolve_account_scope(admin)
     original = (
         await db.execute(
-            select(DurableTaskRun).where(
+            select(DurableTaskRun)
+            .with_for_update()
+            .where(
                 DurableTaskRun.id == task_id,
                 DurableTaskRun.tenantId == scope.tenant_id,
                 DurableTaskRun.ownerId == scope.owner_id,
@@ -298,6 +305,14 @@ async def retry_task_v2(
     ).scalar_one_or_none()
     if original is None:
         raise HTTPException(status_code=404, detail="Task not found")
+    if (
+        original.status not in {"failed", "cancelled"}
+        or original.kind != "specialist.research"
+        or agent_runtime_version() != "v2"
+    ):
+        raise HTTPException(
+            status_code=409, detail="This task cannot be retried by the research worker"
+        )
     if int(original.attempt or 0) >= int(original.maxAttempts or 3):
         raise HTTPException(status_code=409, detail="Maximum retry attempts reached for this task")
     if not isinstance(original.objectiveJson, dict):
@@ -311,6 +326,7 @@ async def retry_task_v2(
         policy=policy,
         conversation_id=original.conversationId,
         parent_run_id=original.parentRunId,
+        max_attempts=max(1, original.maxAttempts - max(1, original.attempt)),
         idempotency_key=f"retry:{original.id}:{int(original.attempt or 0) + 1}",
         redis_client=get_redis(request),
     )
