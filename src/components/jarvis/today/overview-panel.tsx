@@ -1,3 +1,4 @@
+import { ResearchWork } from "@/components/jarvis/shared/research-work";
 import { cn } from "@/lib/cn";
 import Link from "next/link";
 import { DailyBrief } from "./today-model";
@@ -30,8 +31,112 @@ export default function OverviewPanel({
             : "hidden lg:flex",
         )}
       >
+        <FocusList />
+        <ResearchWork />
         <ExecutionPanel version={backgroundVersion} />
         <SwarmPanel version={swarmVersion} compact />
+        {/* Today Pulse */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between font-mono text-3xs tracking-label text-cd-muted uppercase">
+            <span>Daily progress</span>
+            <span>
+              {todayError
+                ? snapshot?.generatedAt
+                  ? "Stale · Today snapshot unavailable"
+                  : "Today snapshot unavailable"
+                : snapshot?.generatedAt
+                  ? Number.isNaN(new Date(snapshot.generatedAt).getTime())
+                    ? "Freshness unknown"
+                    : `Fresh ${new Date(snapshot.generatedAt).toLocaleTimeString()}`
+                  : "Waiting"}
+            </span>
+          </div>
+          {!pulse ? (
+            <p className="text-xs text-cd-muted">
+              {todayError
+                ? "Pulse unavailable. Retry after the snapshot loads."
+                : "Loading pulse…"}
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {[
+                {
+                  label: "Tasks",
+                  pct: taskPct,
+                  value:
+                    snapshot?.cards?.tasks?.status === "empty"
+                      ? "None"
+                      : `${pulse.tasks.completed}/${pulse.tasks.total}`,
+                  href: snapshot?.cards?.tasks?.href ?? "/life-os",
+                },
+                {
+                  label: "Habits",
+                  pct: habitPct,
+                  value:
+                    snapshot?.cards?.habits?.status === "empty"
+                      ? "None"
+                      : `${pulse.habits.completed}/${pulse.habits.total}`,
+                  href: snapshot?.cards?.habits?.href ?? "/life-os",
+                },
+                {
+                  label: "Budget",
+                  pct: budgetPct,
+                  value: pulse.budget.limitPaise ? `${budgetPct}%` : "—",
+                  href: snapshot?.cards?.budget?.href ?? "/life-os",
+                },
+              ].map((bar) => (
+                <Link
+                  key={bar.label}
+                  href={bar.href}
+                  className="grid grid-cols-[54px_1fr_42px] items-center gap-2 no-underline"
+                >
+                  <span className="font-mono text-3xs text-cd-muted uppercase">
+                    {bar.label}
+                  </span>
+                  <div
+                    className="h-1 overflow-hidden rounded-full bg-cd-line"
+                    role="progressbar"
+                    aria-valuenow={bar.pct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={bar.label}
+                  >
+                    <div
+                      className="h-full bg-cd-text transition-[width] duration-300"
+                      style={{ width: `${bar.pct}%` }}
+                    />
+                  </div>
+                  <span className="text-right font-mono text-2xs text-cd-text">
+                    {bar.value}
+                  </span>
+                </Link>
+              ))}
+              <Link
+                href={snapshot?.cards?.memory?.href ?? "/brain"}
+                className="flex items-center justify-between no-underline"
+              >
+                <span className="font-mono text-3xs text-cd-muted uppercase">
+                  Memory
+                </span>
+                <span className="font-mono text-2xs text-cd-text">
+                  {snapshot?.cards?.memory?.status === "empty"
+                    ? "None"
+                    : `${memCount} facts`}
+                </span>
+              </Link>
+            </div>
+          )}
+          {pulse && (
+            <p className="ja-budget">
+              {(pulse.budget.spentPaise / 100).toLocaleString("en-IN", {
+                style: "currency",
+                currency: "INR",
+              })}{" "}
+              spent
+            </p>
+          )}
+          {snapshot && <DailyBrief snapshot={snapshot} plan={dailyPlan} />}
+        </section>
         {/* Micro Apps */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
@@ -136,110 +241,6 @@ export default function OverviewPanel({
               </div>
             ))}
           </div>
-        </section>
-
-        <FocusList />
-        {/* Today Pulse */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="mb-2 flex items-center justify-between font-mono text-3xs tracking-label text-cd-muted uppercase">
-            <span>Daily progress</span>
-            <span>
-              {todayError
-                ? snapshot?.generatedAt
-                  ? "Stale · Today snapshot unavailable"
-                  : "Today snapshot unavailable"
-                : snapshot?.generatedAt
-                  ? Number.isNaN(new Date(snapshot.generatedAt).getTime())
-                    ? "Freshness unknown"
-                    : `Fresh ${new Date(snapshot.generatedAt).toLocaleTimeString()}`
-                  : "Waiting"}
-            </span>
-          </div>
-          {!pulse ? (
-            <p className="text-xs text-cd-muted">
-              {todayError
-                ? "Pulse unavailable. Retry after the snapshot loads."
-                : "Loading pulse…"}
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {[
-                {
-                  label: "Tasks",
-                  pct: taskPct,
-                  value:
-                    snapshot?.cards?.tasks?.status === "empty"
-                      ? "None"
-                      : `${pulse.tasks.completed}/${pulse.tasks.total}`,
-                  href: snapshot?.cards?.tasks?.href ?? "/life-os",
-                },
-                {
-                  label: "Habits",
-                  pct: habitPct,
-                  value:
-                    snapshot?.cards?.habits?.status === "empty"
-                      ? "None"
-                      : `${pulse.habits.completed}/${pulse.habits.total}`,
-                  href: snapshot?.cards?.habits?.href ?? "/life-os",
-                },
-                {
-                  label: "Budget",
-                  pct: budgetPct,
-                  value: pulse.budget.limitPaise ? `${budgetPct}%` : "—",
-                  href: snapshot?.cards?.budget?.href ?? "/life-os",
-                },
-              ].map((bar) => (
-                <Link
-                  key={bar.label}
-                  href={bar.href}
-                  className="grid grid-cols-[54px_1fr_42px] items-center gap-2 no-underline"
-                >
-                  <span className="font-mono text-3xs text-cd-muted uppercase">
-                    {bar.label}
-                  </span>
-                  <div
-                    className="h-1 overflow-hidden rounded-full bg-cd-line"
-                    role="progressbar"
-                    aria-valuenow={bar.pct}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-label={bar.label}
-                  >
-                    <div
-                      className="h-full bg-cd-text transition-[width] duration-300"
-                      style={{ width: `${bar.pct}%` }}
-                    />
-                  </div>
-                  <span className="text-right font-mono text-2xs text-cd-text">
-                    {bar.value}
-                  </span>
-                </Link>
-              ))}
-              <Link
-                href={snapshot?.cards?.memory?.href ?? "/brain"}
-                className="flex items-center justify-between no-underline"
-              >
-                <span className="font-mono text-3xs text-cd-muted uppercase">
-                  Memory
-                </span>
-                <span className="font-mono text-2xs text-cd-text">
-                  {snapshot?.cards?.memory?.status === "empty"
-                    ? "None"
-                    : `${memCount} facts`}
-                </span>
-              </Link>
-            </div>
-          )}
-          {pulse && (
-            <p className="ja-budget">
-              {(pulse.budget.spentPaise / 100).toLocaleString("en-IN", {
-                style: "currency",
-                currency: "INR",
-              })}{" "}
-              spent
-            </p>
-          )}
-          {snapshot && <DailyBrief snapshot={snapshot} plan={dailyPlan} />}
         </section>
       </aside>
     </>

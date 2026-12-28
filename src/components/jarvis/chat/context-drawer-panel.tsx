@@ -5,6 +5,8 @@
  */
 
 "use client";
+import { ResearchWork } from "@/components/jarvis/shared/research-work";
+
 import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { ProposalPreview } from "@/components/jarvis/proposal-preview";
 
@@ -18,7 +20,7 @@ import type { ChatWorkspace } from "./use-chat-workspace";
 
 const TABS: { id: ContextDrawerTab; label: string }[] = [
   { id: "memory", label: "Memory" },
-  { id: "agents", label: "Agents" },
+  { id: "agents", label: "Work" },
   { id: "approvals", label: "Approvals" },
   { id: "sources", label: "Sources" },
 ];
@@ -277,15 +279,22 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
         ) : null}
 
         {tab === "agents" ? (
-          <AgentActivityCard
-            tasks={backgroundTasks}
-            emptyText="No background tasks in this workspace. Try: 'Research X and Y in the background while we talk.'"
-            onCancel={(id) => void cancelBackgroundTask(id)}
-            onAskFollowUp={(t) =>
-              void sendPrompt(`Summarize the findings from "${t.title}".`)
-            }
-            compact
-          />
+          <>
+            {activeSessionId && (
+              <ResearchWork conversationId={activeSessionId} />
+            )}
+            {backgroundTasks.length > 0 && (
+              <AgentActivityCard
+                tasks={backgroundTasks}
+                emptyText="No background tasks in this workspace. Try: 'Research X and Y in the background while we talk.'"
+                onCancel={(id) => void cancelBackgroundTask(id)}
+                onAskFollowUp={(t) =>
+                  void sendPrompt(`Summarize the findings from "${t.title}".`)
+                }
+                compact
+              />
+            )}
+          </>
         ) : null}
 
         {tab === "approvals" ? (

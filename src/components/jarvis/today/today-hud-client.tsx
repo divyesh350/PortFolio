@@ -38,8 +38,6 @@ export function TodayHudClient() {
     setInspector,
     toggleVoice,
     decisionError,
-    decisionBusy,
-    handleBatchApproveAll,
     events,
     inspector,
     onActivity,
@@ -142,23 +140,6 @@ export function TodayHudClient() {
               <span className="font-mono text-3xs tracking-label text-cd-warn uppercase">
                 Approvals required ({pendingApprovals.length})
               </span>
-              {pendingApprovals.length > 1 &&
-              !pendingApprovals.some((p) =>
-                [
-                  "browser_apply_submit",
-                  "gmail_send",
-                  "workspace_write",
-                ].includes(p.kind),
-              ) ? (
-                <button
-                  type="button"
-                  disabled={decisionBusy}
-                  onClick={() => void handleBatchApproveAll()}
-                  className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
-                >
-                  Approve all
-                </button>
-              ) : null}
             </div>
             <div className="max-h-[min(70vh,32rem)] space-y-1.5 overflow-y-auto">
               {reviewProposals.map((p) => (
@@ -202,16 +183,21 @@ export function TodayHudClient() {
         <InspectorPanel {...workspace} />
 
         {/* Connected Tools Matrix */}
-        <ConnectedToolsPanel
-          connectors={snapshot?.tools.connectors ?? []}
-          activeToolIds={activeToolIds}
-          recentEvents={events}
-          selectedToolId={inspector.kind === "tool" ? inspector.tool.id : null}
-          onSelectTool={(tool) => {
-            setInspector({ kind: "tool", tool });
-            coreRef.current?.pulseRegion(tool.regionId, null, 2000);
-          }}
-        />
+        <details className="rounded-xl border border-cd-line bg-cd-surface/90 p-3">
+          <summary className="cursor-pointer text-xs">Connected tools</summary>
+          <ConnectedToolsPanel
+            connectors={snapshot?.tools.connectors ?? []}
+            activeToolIds={activeToolIds}
+            recentEvents={events}
+            selectedToolId={
+              inspector.kind === "tool" ? inspector.tool.id : null
+            }
+            onSelectTool={(tool) => {
+              setInspector({ kind: "tool", tool });
+              coreRef.current?.pulseRegion(tool.regionId, null, 2000);
+            }}
+          />
+        </details>
       </aside>
 
       <ExecutionConsole onActivity={onActivity}>

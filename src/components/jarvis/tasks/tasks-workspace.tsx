@@ -198,7 +198,7 @@ export function TasksWorkspace() {
                       <summary className="cursor-pointer">
                         View research and sources
                       </summary>
-                      <p className="mt-2 whitespace-pre-wrap break-words">
+                      <p className="mt-2 break-words whitespace-pre-wrap">
                         {task.resultText}
                       </p>
                     </details>
