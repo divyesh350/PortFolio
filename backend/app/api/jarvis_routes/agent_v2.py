@@ -22,6 +22,7 @@ Created: 2026-12-28
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -207,6 +208,7 @@ async def replay_scoped_events(
     db: DatabaseSession,
     after: int = Query(default=0, ge=0),
     runId: str | None = None,
+    follow: bool = False,
 ) -> StreamingResponse:
     """Replay monotonic scoped events from `Last-Event-ID` or `?after=` via SSE."""
     scope = resolve_account_scope(admin)
@@ -215,14 +217,42 @@ async def replay_scoped_events(
         cursor = max(after, int(header_cursor)) if header_cursor else after
     except ValueError:
         cursor = after
-    events, gap = await replay_events_after(db, scope=scope, after_seq=cursor, run_id=runId)
+    if follow:
+        # Release request auth's connection before waiting for additional events.
+        await db.rollback()
 
     async def _gen():
-        if gap:
-            gap_frame = {"type": "snapshot.required", "afterSeq": cursor}
-            yield f"event: snapshot.required\ndata: {json.dumps(gap_frame)}\n\n"
-        for ev in events:
-            yield f"id: {ev['seq']}\nevent: {ev['type']}\ndata: {json.dumps(ev)}\n\n"
+        from app.db.session import apply_rls_scope, get_db_manager
+
+        current = cursor
+        if follow:
+            yield "retry: 1500\n\n"
+        for tick in range(15 if follow else 1):
+            if follow:
+                if await request.is_disconnected():
+                    return
+                maker = get_db_manager().get_active_session_maker()
+                async with maker() as reader:
+                    await apply_rls_scope(
+                        reader, tenant_id=scope.tenant_id, owner_id=scope.owner_id
+                    )
+                    events, gap = await replay_events_after(
+                        reader, scope=scope, after_seq=current, run_id=runId
+                    )
+            else:
+                events, gap = await replay_events_after(
+                    db, scope=scope, after_seq=current, run_id=runId
+                )
+            if gap:
+                gap_frame = {"type": "snapshot.required", "afterSeq": current}
+                yield f"event: snapshot.required\ndata: {json.dumps(gap_frame)}\n\n"
+            for ev in events:
+                current = ev["seq"]
+                yield f"id: {current}\nevent: {ev['type']}\ndata: {json.dumps(ev)}\n\n"
+            if follow and tick < 14:
+                if not events and tick % 5 == 0:
+                    yield ": keep-alive\n\n"
+                await asyncio.sleep(0 if len(events) == 200 else 2)
 
     return StreamingResponse(
         _gen(),

@@ -1053,6 +1053,12 @@ async def _execute_tool_batch(
     async def _run_isolated_read(tname: str, targs: dict[str, Any]) -> dict[str, Any]:
         if read_session_maker is not None:
             async with read_session_maker() as read_db:
+                from app.db.session import apply_rls_scope
+
+                read_scope = scope or AccountScope()
+                await apply_rls_scope(
+                    read_db, tenant_id=read_scope.tenant_id, owner_id=read_scope.owner_id
+                )
                 return await _execute_tool_call(
                     read_db,
                     redis_client,

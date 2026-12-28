@@ -59,6 +59,8 @@ services:
 
   api:
     build:
+      args:
+        INSTALL_COMPOSIO: ${JARVIS_COMPOSIO_ENABLED:-false}
       context: ./backend
       dockerfile: Dockerfile
     container_name: jarvis-api
