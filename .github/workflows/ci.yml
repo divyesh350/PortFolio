@@ -35,6 +35,20 @@ jobs:
           NEXT_STANDALONE: "1"
         run: pnpm build
 
+  migration:
+    name: PostgreSQL fresh install, upgrade and restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/verify-db-migrations.sh
+
   backend:
     name: Backend (FastAPI / Ruff / Pytest)
     runs-on: ubuntu-latest
@@ -76,6 +90,8 @@ jobs:
       - name: Sync backend dev dependencies
         working-directory: backend
         run: uv sync --frozen --extra dev
+      - name: Install media test dependency
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - name: Verify backend (Ruff + Pytest)
         run: bash scripts/verify-backend.sh --check
 
