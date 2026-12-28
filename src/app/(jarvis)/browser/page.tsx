@@ -91,13 +91,36 @@ export default function BrowserPage() {
           className="mb-4 grid-cols-4 divide-x divide-y-0 max-sm:[&_span]:tracking-normal max-sm:[&>div>div]:px-1.5"
         />
       )}
+      {career && activeTab !== "profile" && (
+        <section className="mb-4 rounded-xl border border-cd-line bg-cd-surface p-4">
+          <h2 className="font-semibold">Profile readiness</h2>
+          <p className="mt-1 text-sm text-cd-muted" role="status">
+            {!workspace.savedProfile
+              ? workspace.profileLoadError || "Checking saved profile…"
+              : workspace.dirty
+                ? "Review your unsaved changes before searching."
+                : workspace.gaps.length
+                  ? workspace.gaps
+                      .map((key) => workspace.required[key])
+                      .join(" ")
+                  : "Required profile fields are complete."}
+          </p>
+          <button
+            className="mt-2 text-sm underline"
+            type="button"
+            onClick={() => setActiveTab("profile")}
+          >
+            Review profile
+          </button>
+        </section>
+      )}
       {career && jobsLoaded && (
         <StatStrip
           className="mb-4"
           items={[
             {
               id: "tracked",
-              label: "Recent applications",
+              label: "Tracked openings",
               value: jobs.length,
               sublabel: "Latest 40 records",
             },

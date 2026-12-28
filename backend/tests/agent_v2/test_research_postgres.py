@@ -1,5 +1,6 @@
 """Exercise the migration and specialist lease boundary in an isolated CI schema."""
 
+import asyncio
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -129,5 +130,47 @@ async def test_research_lease_recovery(postgres_app, monkeypatch):  # noqa: F811
                 "task.updated",
                 "task.completed",
             ]
+        async with maker() as db:
+            batch = await jobs.queue_research(
+                db,
+                scope,
+                [("Research", "one"), ("Research", "two")],
+                "parallel",
+                "next",
+                "research two topics",
+            )
+        started = asyncio.Event()
+        release = asyncio.Event()
+        arrived = set()
+
+        async def blocked_search(db, query, **kwargs):
+            arrived.add(query)
+            if len(arrived) == 2:
+                started.set()
+            await release.wait()
+            return {
+                "provider": "fixture",
+                "results": [{"url": "https://example.org/" + query, "snippet": "Study"}],
+            }
+
+        monkeypatch.setattr(jobs, "web_search", blocked_search)
+        ids = [key for _, key in batch.accepted]
+        async with asyncio.TaskGroup() as group:
+            runs = [group.create_task(jobs.execute(maker, None, scope, key)) for key in ids]
+            try:
+                await asyncio.wait_for(started.wait(), timeout=10)
+                async with maker() as db:
+                    from app.services.agent_runtime.task_service import cancel_task
+
+                    assert (await jobs.research_status(db, scope, "parallel")).count("running") == 2
+                    assert await jobs.stop_research(db, scope, "parallel", None) == ([], True)
+                    await cancel_task(db, None, scope=scope, task_id=ids[0])
+                    await db.commit()
+            finally:
+                release.set()
+        assert [run.result() for run in runs] == ["superseded", "completed"]
+        async with maker() as db:
+            assert (await db.get(DurableTaskRun, ids[0])).status == "cancelled"
+            assert "/two" in (await db.get(DurableTaskRun, ids[1])).lastCheckpointJson["reply"]
     finally:
         await engine.dispose()

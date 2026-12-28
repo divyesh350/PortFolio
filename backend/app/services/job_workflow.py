@@ -223,6 +223,8 @@ def score_job_match(
     location: str | None,
     work_mode: str | None,
     readiness: dict[str, Any],
+    posted: datetime | None = None,
+    salary: str | None = None,
 ) -> tuple[int, list[str]]:
     """Compute explainable 0-100 suitability score and grounded match reasons."""
     haystack = f"{role} {company} {snippet} {location or ''}".lower()
@@ -246,7 +248,7 @@ def score_job_match(
         score += skill_pts
         reasons.append(f"Matches profile skills: {', '.join(matched_skills[:5])}")
     else:
-        reasons.append("Title match present; review full JD for specific stack alignment")
+        reasons.append("No profile skills confirmed in the listing excerpt")
 
     pref_locs = [
         str(loc).strip().lower()
@@ -261,6 +263,14 @@ def score_job_match(
         score += 10
         reasons.append("Matches preferred location")
 
+    if posted is None:
+        reasons.append("Posting date unavailable")
+    else:
+        published = posted if posted.tzinfo else posted.replace(tzinfo=UTC)
+        if datetime.now(UTC) - published > timedelta(days=45):
+            score -= 15
+            reasons.append("Posted over 45 days ago. Check that applications are still open.")
+    reasons.append(f"Listed compensation: {salary[:150]}" if salary else "Compensation not listed")
     return min(98, max(20, score)), reasons
 
 
@@ -412,6 +422,8 @@ async def discover_and_rank_jobs(
             location=location,
             work_mode=work_mode,
             readiness=readiness,
+            posted=item.get("postingDate"),
+            salary=salary,
         )
 
         if compare_resume:

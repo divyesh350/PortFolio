@@ -32,3 +32,9 @@ Status values: `NOT_STARTED` | `IN_PROGRESS` | `BLOCKED` | `IMPLEMENTED_UNVERIFI
 With the v2 flag enabled, independent Research-only batches use the scoped task outbox, worker and graph. Tasks displays the result and sources. Other batches still use the existing dispatcher. Free-only search and model selection are enforced on this path. The graph uses a fixed lookup then model synthesis. This is not the general conversational runtime.
 
 Local checks on the fetched subset passed for graph, policy and specialist tests (13 tests with fixture providers), Ruff and Python compilation. Pending checks include PostgreSQL migration, live Redis delivery, worker crash and cancellation races, live provider citations, Playwright, audio and all outstanding tickets above. Keep v1 as the default while these checks remain outstanding.
+
+## Follow-up — integration and additional checks
+
+Commit 97621b3 passed GitHub CI with 565 backend tests passing and five skipped. The isolated database test applies the packaged SQL twice to a partial schema, reclaims an expired lease through an ARQ worker on Redis and checks completion and deduplication. This uses fixture providers and a simulated expiry. Full historical upgrades and actual process termination are still unverified. Today and Chat show scoped research using polling. The Gmail UI groups messages by thread. Full incremental Gmail sync and unified SSE remain open.
+
+Subsequent changes add status and cancellation in Chat, parallel-worker cancellation coverage, résumé review consent, private new résumé embeddings, profile readiness, and job freshness explanations. Existing public CMS downloads and legacy ownership remain untouched. Full T11, real connector and voice verification, and general-purpose conversation routing are still outstanding.

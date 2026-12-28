@@ -218,3 +218,40 @@ async def queue_research(db, scope, tasks, session_id, turn_id, prompt):
         "Research queued. Open Tasks to follow progress, cancel, or read the sources.",
         tuple(accepted),
     )
+
+
+async def conversation_research(db, scope, session_id, *, active_only=False):
+    if not session_id:
+        return []
+    await bind(db, scope)
+    stmt = select(Task).where(
+        Task.tenantId == scope.tenant_id,
+        Task.ownerId == scope.owner_id,
+        Task.conversationId == session_id,
+        Task.kind == "specialist.research",
+    )
+    if active_only:
+        stmt = stmt.where(Task.status.in_(("queued", "running")))
+    return list(await db.scalars(stmt.order_by(Task.createdAt.desc()).limit(5)))
+
+
+async def stop_research(db, scope, session_id, redis):
+    from app.services.agent_runtime.task_service import cancel_task
+
+    rows = await conversation_research(db, scope, session_id, active_only=True)
+    if len(rows) != 1:
+        return [], len(rows) > 1
+    task = await cancel_task(db, redis, scope=scope, task_id=rows[0].id)
+    return ([task.id] if task and task.status == "cancelled" else []), False
+
+
+async def research_status(db, scope, session_id):
+    rows = await conversation_research(db, scope, session_id)
+    if not rows:
+        return ""
+    lines = []
+    for task in rows:
+        lines.append(f"{task.title} — {task.status}")
+        if task.status == "completed" and isinstance(task.lastCheckpointJson, dict):
+            lines.append(str(task.lastCheckpointJson.get("reply") or "")[:800])
+    return "\n".join(lines) + "\nOpen Tasks for full results and sources."

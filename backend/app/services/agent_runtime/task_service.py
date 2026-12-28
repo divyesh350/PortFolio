@@ -333,6 +333,7 @@ async def cancel_task(
         await db.execute(
             select(DurableTaskRun)
             .with_for_update()
+            .execution_options(populate_existing=True)
             .where(
                 DurableTaskRun.id == task_id,
                 DurableTaskRun.tenantId == scope.tenant_id,
@@ -342,7 +343,7 @@ async def cancel_task(
     ).scalar_one_or_none()
     if task is None:
         return None
-    if task.status in {"completed", "failed", "cancelled", "partial"}:
+    if task.status in {"completed", "failed", "cancelled", "partial", "superseded"}:
         return task
 
     now = datetime.now(UTC)

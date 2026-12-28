@@ -68,7 +68,13 @@ async def review_resume(db: AsyncSession, data: bytes) -> dict[str, Any]:
                 "https://" if key.endswith("Url") and not value.lower().startswith("http") else ""
             ) + value
     response = await call_llm(
-        db, None, system_prompt=PROMPT, user_prompt=redacted, temperature=0.1, max_tokens=1800
+        db,
+        None,
+        system_prompt=PROMPT,
+        user_prompt=redacted,
+        temperature=0.1,
+        max_tokens=1800,
+        free_only=True,
     )
     raw = str(response.get("text") or "")
     if not raw:
@@ -81,6 +87,8 @@ async def review_resume(db: AsyncSession, data: bytes) -> dict[str, Any]:
         raise HTTPException(
             502, "The AI review was incomplete. Retry or enter your details manually."
         ) from None
+    if not isinstance(parsed, dict):
+        raise HTTPException(502, "The review was incomplete. Try again.")
     normalized = " ".join(text.lower().split())
     for key in ("fullName", "currentTitle", "location"):
         value = clean(parsed.get(key))

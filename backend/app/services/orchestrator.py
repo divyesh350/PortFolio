@@ -1699,6 +1699,8 @@ async def run_neural_turn(
             and save_messages
             and agent_id in ("auto", "research", "browser")
         )
+        from app.services.feature_flags import agent_v2_enabled
+
         if delegate and turn_decision.is_stop_search:
             from app.services.background_agents import cancel_background_task
 
@@ -1713,8 +1715,17 @@ async def run_neural_turn(
                     db, str(active_art_id), scope=active_scope
                 )
                 cancelled_ids = list(cancel_out.get("cancelledIds") or [])
+            ambiguous = False
+            if not cancelled_ids and agent_v2_enabled():
+                from app.services.agent_runtime.jobs import stop_research
+
+                cancelled_ids, ambiguous = await stop_research(
+                    db, active_scope, session_id, redis_client
+                )
             stop_reply = (
-                "Stopped the background search. We can continue our current session."
+                "Several research tasks are active. Choose which one to cancel in Tasks."
+                if ambiguous
+                else "Stopped the background search. We can continue our current session."
                 if cancelled_ids
                 else "There is no active background search to stop. We can continue our current session."
             )
@@ -1805,8 +1816,6 @@ async def run_neural_turn(
             }
         if tasks:
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            from app.services.feature_flags import agent_v2_enabled
-
             if agent_v2_enabled() and all(kind == "Research" for kind, _ in tasks):
                 from app.services.agent_runtime.jobs import queue_research
 
@@ -1862,7 +1871,13 @@ async def run_neural_turn(
             }
         if not tasks and delegate and STATUS.fullmatch(clean_prompt):
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            reply = await task_update(db, session_id, scope=active_scope)
+            reply = ""
+            if agent_v2_enabled():
+                from app.services.agent_runtime.jobs import research_status
+
+                reply = await research_status(db, active_scope, session_id)
+            if not reply:
+                reply = await task_update(db, session_id, scope=active_scope)
             db.add(
                 JarvisMessage(
                     sessionId=session_id,
