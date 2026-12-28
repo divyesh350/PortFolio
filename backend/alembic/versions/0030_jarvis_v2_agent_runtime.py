@@ -16,13 +16,7 @@ down_revision = "0029_task_review_graph"
 branch_labels = None
 depends_on = None
 
-_PRISMA_SQL = (
-    Path(__file__).resolve().parents[3]
-    / "prisma"
-    / "migrations"
-    / "20261228000000_jarvis_v2_agent_runtime"
-    / "migration.sql"
-)
+_PRISMA_SQL = Path(__file__).resolve().parents[1] / "sql" / "0030.sql"
 
 
 def upgrade() -> None:

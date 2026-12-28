@@ -181,7 +181,7 @@ BEGIN
     'JarvisAgentConfig',
     'RoutineOccurrence'
   ] LOOP
-    IF to_regclass(format('public.%I', tbl)) IS NOT NULL THEN
+    IF to_regclass(format('%I.%I', current_schema(), tbl)) IS NOT NULL THEN
       EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tbl);
       EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', tbl);
       EXECUTE format('DROP POLICY IF EXISTS %I ON %I', tbl || '_scope_policy', tbl);
@@ -200,21 +200,21 @@ BEGIN
 
   -- LangGraph checkpoint tables scope via thread_id prefix t:{tenantId}:u:{ownerId}:...
   FOREACH tbl IN ARRAY ARRAY['checkpoints', 'checkpoint_blobs', 'checkpoint_writes'] LOOP
-    IF to_regclass(format('public.%I', tbl)) IS NOT NULL THEN
+    IF to_regclass(format('%I.%I', current_schema(), tbl)) IS NOT NULL THEN
       EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tbl);
       EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', tbl);
       EXECUTE format('DROP POLICY IF EXISTS %I ON %I', tbl || '_scope_policy', tbl);
       EXECUTE format(
         'CREATE POLICY %I ON %I USING (' ||
-        '  thread_id LIKE (''t:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
-        '    || '':u:'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':%'')' ||
-        '  OR thread_id LIKE (''task_review:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
-        '    || '':'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':%'')' ||
+        '  starts_with(thread_id, ''t:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
+        '    || '':u:'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':'')' ||
+        '  OR starts_with(thread_id, ''task_review:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
+        '    || '':'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':'')' ||
         ') WITH CHECK (' ||
-        '  thread_id LIKE (''t:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
-        '    || '':u:'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':%'')' ||
-        '  OR thread_id LIKE (''task_review:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
-        '    || '':'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':%'')' ||
+        '  starts_with(thread_id, ''t:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
+        '    || '':u:'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':'')' ||
+        '  OR starts_with(thread_id, ''task_review:'' || COALESCE(NULLIF(current_setting(''app.current_tenant_id'', true), ''''), ''default'') ' ||
+        '    || '':'' || COALESCE(NULLIF(current_setting(''app.current_owner_id'', true), ''''), ''default'') || '':'')' ||
         ')',
         tbl || '_scope_policy', tbl
       );
