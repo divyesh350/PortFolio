@@ -20,7 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.models.base import Base, new_id, utc_now
+from app.db.models.base import Base, current_owner_id, current_tenant_id, new_id, utc_now
 
 
 class JarvisSkill(Base):
@@ -100,8 +100,12 @@ class JarvisSkillRun(Base):
     __tablename__ = "JarvisSkillRun"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
-    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default=current_tenant_id, nullable=False
+    )
+    ownerId: Mapped[str] = mapped_column(
+        "ownerId", String, default=current_owner_id, nullable=False
+    )
     skillId: Mapped[str] = mapped_column(
         "skillId", ForeignKey("JarvisSkill.id", ondelete="CASCADE"), nullable=False
     )

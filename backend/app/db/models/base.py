@@ -37,6 +37,20 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def current_tenant_id() -> str:
+    """Return active tenant scope (defaults to 'default') for ORM inserts."""
+    from app.core.utils import get_current_tenant_id
+
+    return get_current_tenant_id()
+
+
+def current_owner_id() -> str:
+    """Return active owner scope (defaults to 'default') for ORM inserts."""
+    from app.core.utils import get_current_owner_id
+
+    return get_current_owner_id()
+
+
 class Base(DeclarativeBase):
     """Shared declarative base for JARVIS v11 SQLAlchemy ORM models."""
 

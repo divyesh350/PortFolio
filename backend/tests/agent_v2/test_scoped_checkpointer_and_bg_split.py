@@ -117,3 +117,23 @@ def test_extract_turn_prohibitions_handles_compound_denials() -> None:
     assert "gmail.send" in policy.denied_capabilities
     assert "skill.suggest" in policy.denied_capabilities
     assert "local_crud" in policy.denied_capabilities
+
+
+def test_models_default_tenant_and_owner_non_null() -> None:
+    """JarvisMessage, JarvisSkillRun, and ResumeDocument never emit NULL tenantId/ownerId."""
+    from app.db.models.cms import ResumeDocument
+    from app.db.models.jarvis import JarvisMessage
+    from app.db.models.skills_artifacts import JarvisSkillRun
+
+    for model in (JarvisMessage, JarvisSkillRun, ResumeDocument):
+        tenant_col = model.__table__.c.tenantId
+        owner_col = model.__table__.c.ownerId
+        assert tenant_col.nullable is False
+        assert owner_col.nullable is False
+        assert tenant_col.default is not None
+        assert owner_col.default is not None
+        assert tenant_col.default.arg(None) == "default"
+        assert owner_col.default.arg(None) == "default"
+        with account_context("t_custom", "u_custom"):
+            assert tenant_col.default.arg(None) == "t_custom"
+            assert owner_col.default.arg(None) == "u_custom"

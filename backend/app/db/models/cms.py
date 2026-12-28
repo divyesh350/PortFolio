@@ -28,7 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, new_id, utc_now
+from app.db.models.base import Base, current_owner_id, current_tenant_id, new_id, utc_now
 
 
 class Project(Base):
@@ -141,8 +141,12 @@ class ResumeDocument(Base):
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
-    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default=current_tenant_id, nullable=False
+    )
+    ownerId: Mapped[str] = mapped_column(
+        "ownerId", String, default=current_owner_id, nullable=False
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     fileName: Mapped[str] = mapped_column("fileName", String, nullable=False)
     mimeType: Mapped[str] = mapped_column(

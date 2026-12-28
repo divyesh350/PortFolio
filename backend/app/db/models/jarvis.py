@@ -33,7 +33,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.models.base import Base, VectorType, new_id, utc_now
+from app.db.models.base import (
+    Base,
+    VectorType,
+    current_owner_id,
+    current_tenant_id,
+    new_id,
+    utc_now,
+)
 
 _SCOPED_NON_QUARANTINED = text(
     '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL AND "quarantineReason" IS NULL'
@@ -217,8 +224,12 @@ class JarvisMessage(Base):
     __tablename__ = "JarvisMessage"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
-    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default=current_tenant_id, nullable=False
+    )
+    ownerId: Mapped[str] = mapped_column(
+        "ownerId", String, default=current_owner_id, nullable=False
+    )
     sessionId: Mapped[str | None] = mapped_column(
         "sessionId",
         String,
