@@ -3029,7 +3029,54 @@ async def run_neural_turn(
                 return assembled.system_prompt, assembled.user_prompt, assembled.history
 
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            if fresh:
+            model_options = dict(
+                system_prompt=initial_assembled.system_prompt,
+                user_prompt=initial_assembled.user_prompt,
+                history=initial_assembled.history,
+                tools=sliced_tools,
+                tool_choice=pinned_tool,
+                agent_id=(
+                    "voice"
+                    if voice_mode and (not active_agents or active_agents[0] == "auto")
+                    else (active_agents[0] if active_agents else "auto")
+                ),
+                provider_override=provider_override,
+                model_override=model_override,
+                context_builder=_build_for_spec,
+            )
+            if agent_v2_enabled() and (fresh or sliced_tools):
+                from app.services.agent_runtime.native_turn import native_turn
+
+                forced = None
+                if fresh:
+                    forced = {"name": "web_search", "arguments": {"query": clean_prompt}}
+                    model_options["tools"] = [{"function": {"name": "web_search"}}]
+                    model_options["tool_choice"] = None
+                llm_res = await native_turn(
+                    scope=active_scope,
+                    run_id=handle.run.id,
+                    text=clean_prompt,
+                    options=model_options,
+                    generate=lambda **kwargs: call_llm(db, redis_client, **kwargs),
+                    execute=lambda batch: _execute_tool_batch(
+                        db,
+                        redis_client,
+                        handle,
+                        calls=batch,
+                        prompt=clean_prompt,
+                        browser_provider_choice=browser_provider,
+                        disconnect_check=disconnect_check,
+                        scope=active_scope,
+                    ),
+                    check=lambda: _assert_not_cancelled(redis_client, handle, disconnect_check),
+                    allowed=allowed_tool,
+                    read_names=_READ_ONLY_TOOLS,
+                    project=_project_tool_result,
+                    outputs=tool_outputs,
+                    temporary=is_temporary or not save_messages,
+                    forced=forced,
+                )
+            elif fresh:
                 # Supply the read directly. Search content never gets access to write tools.
                 sliced_tools = None
                 llm_res = {
@@ -3037,21 +3084,6 @@ async def run_neural_turn(
                     "tool_calls": [{"name": "web_search", "arguments": {"query": clean_prompt}}],
                 }
             else:
-                model_options = dict(
-                    system_prompt=initial_assembled.system_prompt,
-                    user_prompt=initial_assembled.user_prompt,
-                    history=initial_assembled.history,
-                    tools=sliced_tools,
-                    tool_choice=pinned_tool,
-                    agent_id=(
-                        "voice"
-                        if voice_mode and (not active_agents or active_agents[0] == "auto")
-                        else (active_agents[0] if active_agents else "auto")
-                    ),
-                    provider_override=provider_override,
-                    model_override=model_override,
-                    context_builder=_build_for_spec,
-                )
                 if agent_v2_enabled() and not sliced_tools and 0 < len(clean_prompt) <= 32000:
                     from app.services.agent_runtime.conversation import direct_turn
 

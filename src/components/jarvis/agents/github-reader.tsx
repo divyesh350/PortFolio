@@ -97,7 +97,7 @@ export function GithubReader() {
               aria-label="GitHub owner and repository"
               required
               pattern="[a-zA-Z0-9\-]+/[a-zA-Z0-9_.\-]+"
-              className="min-w-0 rounded border border-cd-line bg-cd-bg p-2"
+              className="min-w-0 rounded-sm border border-cd-line bg-cd-bg p-2"
               placeholder="owner/repository"
               name="repository"
             />
