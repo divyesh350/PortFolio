@@ -29,8 +29,11 @@ from sqlalchemy import text
 from app.db.session import get_db_manager
 
 _SCOPED_TABLES: tuple[tuple[str, str], ...] = (
-    ("KnowledgeEmbedding", '"tenantId", "ownerId", "status", "ingestStatus", "sourceType"'),
-    ("ObsidianNoteIndex", '"tenantId", "ownerId"'),
+    (
+        "KnowledgeEmbedding",
+        '"tenantId", "ownerId", "isActive", "isPublic", "status", "ingestStatus", "sourceType"',
+    ),
+    ("ObsidianNoteIndex", '"tenantId", "ownerId", "isPublic"'),
     ("JarvisChatSession", '"tenantId", "ownerId", "archived", "isTemporary"'),
     ("JarvisSkill", '"tenantId", "ownerId", "isSystemTemplate"'),
     ("JarvisArtifact", '"tenantId", "ownerId", "sourceType"'),
@@ -40,8 +43,8 @@ _SCOPED_TABLES: tuple[tuple[str, str], ...] = (
 )
 
 
-async def collect_scope_report() -> dict[str, Any]:
-    """Run strictly read-only aggregate SQL queries across scoped JARVIS tables."""
+async def collect_scope_report(*, emit_review_template: bool = False) -> dict[str, Any]:
+    """Run strictly read-only aggregate SQL queries across scoped JARVIS tables (zero PII)."""
     maker = get_db_manager().get_active_session_maker()
     report: dict[str, Any] = {"tables": {}, "anomalies": {}}
     async with maker() as db:
@@ -57,11 +60,27 @@ async def collect_scope_report() -> dict[str, Any]:
             'SELECT "tenantId", "ownerId", "status", "ingestStatus", COUNT(*)::bigint AS count '
             'FROM "KnowledgeEmbedding" '
             'WHERE "isActive" = TRUE '
+            "AND \"status\" IN ('confirmed', 'saved', 'ready') "
+            "AND \"ingestStatus\" != 'forgotten' "
+            'AND ("expiresAt" IS NULL OR "expiresAt" > NOW()) '
             'AND ("embedding" IS NULL OR "embeddingVersion" < 2 OR "embeddingError" IS NOT NULL) '
             'GROUP BY "tenantId", "ownerId", "status", "ingestStatus"'
         )
-        report["anomalies"]["pending_or_failed_embeddings"] = [
+        report["anomalies"]["eligible_pending_or_failed_embeddings"] = [
             dict(r) for r in (await db.execute(stuck_sql)).mappings().all()
+        ]
+
+        outside_sql = text(
+            'SELECT "tenantId", "ownerId", "status", "ingestStatus", COUNT(*)::bigint AS count '
+            'FROM "KnowledgeEmbedding" '
+            'WHERE "isActive" = TRUE '
+            "AND NOT (\"status\" IN ('confirmed', 'saved', 'ready') "
+            "  AND \"ingestStatus\" != 'forgotten' "
+            '  AND ("expiresAt" IS NULL OR "expiresAt" > NOW())) '
+            'GROUP BY "tenantId", "ownerId", "status", "ingestStatus"'
+        )
+        report["anomalies"]["outside_backfill_eligibility"] = [
+            dict(r) for r in (await db.execute(outside_sql)).mappings().all()
         ]
 
         unscoped_msgs = await db.execute(
@@ -71,14 +90,33 @@ async def collect_scope_report() -> dict[str, Any]:
             unscoped_msgs.scalar_one() or 0
         )
 
+        # Never emit raw relative_path (may contain private note titles/PII); hash only.
         dup_notes_sql = text(
-            'SELECT "tenantId", "ownerId", "relative_path", COUNT(*)::bigint AS count '
+            'SELECT "tenantId", "ownerId", encode(sha256(convert_to("relative_path", \'UTF8\')), \'hex\') AS path_sha256, '
+            "COUNT(*)::bigint AS count "
             'FROM "ObsidianNoteIndex" '
             'GROUP BY "tenantId", "ownerId", "relative_path" HAVING COUNT(*) > 1'
         )
-        report["anomalies"]["duplicate_obsidian_paths"] = [
+        report["anomalies"]["duplicate_obsidian_path_hashes"] = [
             dict(r) for r in (await db.execute(dup_notes_sql)).mappings().all()
         ]
+
+        if emit_review_template:
+            default_counts: dict[str, int] = {}
+            for table, rows in report["tables"].items():
+                total = sum(
+                    int(r["count"])
+                    for r in rows
+                    if r.get("tenantId") == "default" or r.get("ownerId") == "default"
+                )
+                if total:
+                    default_counts[table] = total
+            report["owner_review_mapping"] = {
+                "requires_explicit_owner_approval": True,
+                "auto_reassign_allowed": False,
+                "legacy_default_row_counts": default_counts,
+                "proposed_mappings": [],
+            }
 
     return report
 
@@ -98,14 +136,23 @@ def _render_markdown(report: dict[str, Any]) -> str:
         lines.append("")
     lines.append("## Anomalies")
     lines.append(f"```json\n{json.dumps(report['anomalies'], indent=2, default=str)}\n```")
+    if "owner_review_mapping" in report:
+        lines.extend(
+            [
+                "",
+                "## Owner Review Mapping (Stub — No Auto-Assignment)",
+                f"```json\n{json.dumps(report['owner_review_mapping'], indent=2)}\n```",
+            ]
+        )
     return "\n".join(lines)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Read-only JARVIS scope & index count audit")
     parser.add_argument("--format", choices=("json", "markdown"), default="markdown")
+    parser.add_argument("--emit-review-template", action="store_true")
     args = parser.parse_args()
-    report = asyncio.run(collect_scope_report())
+    report = asyncio.run(collect_scope_report(emit_review_template=args.emit_review_template))
     if args.format == "json":
         print(json.dumps(report, indent=2, default=str))
     else:

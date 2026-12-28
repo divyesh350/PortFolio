@@ -44,7 +44,7 @@ export function TasksWorkspace() {
   const query = useQuery({
     queryKey: ["jarvis", "tasks", tab],
     queryFn: () => fetchTasks(tab),
-    refetchInterval: 15_000,
+    refetchInterval: 60_000,
   });
 
   const cancelMutation = useMutation({
@@ -172,7 +172,7 @@ export function TasksWorkspace() {
               task.state === "waiting_input";
             const retryable =
               query.data?.runtime === "v2" &&
-              task.kind === "specialist.research" &&
+              task.kind.startsWith("specialist.") &&
               (task.state === "failed" || task.state === "cancelled") &&
               task.attempt < task.maxAttempts;
             return (
@@ -186,9 +186,24 @@ export function TasksWorkspace() {
                     <span className="font-mono text-xs text-cd-muted">
                       {task.agentId}
                     </span>
+                    {task.phase && task.phase !== task.state && (
+                      <span className="font-mono text-xs text-cd-muted">
+                        {task.phase}
+                      </span>
+                    )}
                     <span className="font-mono text-xs text-cd-faint">
                       attempt {task.attempt}/{task.maxAttempts}
                     </span>
+                    {task.heartbeatAt && task.state === "running" && (
+                      <span className="font-mono text-xs text-cd-faint">
+                        heartbeat{" "}
+                        {new Date(task.heartbeatAt).toLocaleTimeString(
+                          "en-IN",
+                          { timeZone: "Asia/Kolkata" },
+                        )}{" "}
+                        IST
+                      </span>
+                    )}
                   </div>
                   <p className="truncate text-base font-medium text-cd-text">
                     {task.title}
@@ -211,6 +226,7 @@ export function TasksWorkspace() {
                   {cancellable && (
                     <button
                       type="button"
+                      aria-label={`Cancel ${task.title}`}
                       disabled={cancelMutation.isPending}
                       onClick={() => cancelMutation.mutate(task.id)}
                       className="min-h-11 rounded-sm border border-cd-line bg-cd-surface-2 px-4 text-xs font-medium text-cd-text hover:bg-cd-surface-3 disabled:opacity-50"
@@ -221,6 +237,7 @@ export function TasksWorkspace() {
                   {retryable && (
                     <button
                       type="button"
+                      aria-label={`Retry ${task.title}`}
                       disabled={retryMutation.isPending}
                       onClick={() => retryMutation.mutate(task.id)}
                       className="min-h-11 rounded-sm border border-cd-line bg-cd-btn-bg px-4 text-xs font-medium text-cd-btn-ink hover:bg-cd-btn-bg-hover disabled:opacity-50"

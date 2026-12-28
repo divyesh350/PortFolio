@@ -302,11 +302,10 @@ def rewrite_unsubstantiated_retrieval_claims(
 ) -> str:
     """Guard affirmative retrieval claims against matching provider-verified ok receipts.
 
-    Does not prepend misleading notices onto honest "not configured / unavailable" replies.
+    Evaluates per provider clause so an honest unavailable notice for one provider
+    does not bypass verification for another provider claimed affirmatively.
     """
     rewritten = reply
-    if _HONEST_UNAVAILABLE_RE.search(rewritten):
-        return rewritten
     checks: tuple[tuple[str, tuple[str, ...], tuple[str, ...] | None, str], ...] = (
         (
             r"\b(?:calendar|workspace_read|today'?s events?)\b",
@@ -378,8 +377,13 @@ def rewrite_unsubstantiated_retrieval_claims(
                     return True
         return False
 
+    clauses = re.split(r"(?<=[.!?;\n])\s+", rewritten)
     for pattern, keys, required_providers, replacement in checks:
-        if re.search(pattern, rewritten, re.I) and not _has_receipt(keys, required_providers):
+        affirmative = any(
+            re.search(pattern, clause, re.I) and not _HONEST_UNAVAILABLE_RE.search(clause)
+            for clause in clauses
+        )
+        if affirmative and not _has_receipt(keys, required_providers):
             rewritten = replacement + " " + rewritten
             break
     return rewritten

@@ -165,9 +165,10 @@ export default function ActivityPanel({
                 <button
                   type="button"
                   title={`Run ${r.name} now`}
+                  aria-label={`Run ${r.name} now`}
                   onClick={() => void handleRunRoutine(r.id, r.isSystem)}
                   className={cn(
-                    "hidden rounded-sm p-1 group-hover:inline-flex",
+                    "inline-flex rounded-sm p-1 opacity-75 transition-opacity hover:opacity-100 focus-visible:opacity-100",
                     r.state === "next"
                       ? "hover:bg-black/15"
                       : "hover:bg-cd-line",

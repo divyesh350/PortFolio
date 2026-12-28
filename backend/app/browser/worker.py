@@ -24,7 +24,7 @@ from app.browser.providers import execute_browser_session
 from app.core.config import get_settings
 from app.core.utils import account_context, close_http_clients
 from app.db.models.jarvis import BrowserSession, JarvisMessage, JarvisProposal
-from app.db.session import get_db_manager
+from app.db.session import apply_rls_scope, get_db_manager
 from app.rag.session_memory import distill_turn_memory
 from app.services.background_agents import run_specialist
 from app.services.skill_architect import maybe_suggest_skill_from_turn
@@ -62,6 +62,7 @@ async def execute_browser_session_job(ctx: dict[str, Any], session_id: str) -> d
         row = await db.get(BrowserSession, session_id)
         if not row or not row.tenantId or not row.ownerId or row.quarantineReason:
             return {"ok": False, "error": "Browser session unavailable."}
+        await apply_rls_scope(db, tenant_id=row.tenantId, owner_id=row.ownerId)
         with account_context(row.tenantId, row.ownerId):
             return await execute_browser_session(db, redis_client, session_id)
 
@@ -85,6 +86,7 @@ async def suggest_skill_from_turn_job(
     redis_client = ctx.get("redis")
     with account_context(tenant_id, owner_id):
         async with maker() as db:
+            await apply_rls_scope(db, tenant_id=tenant_id, owner_id=owner_id)
             suggestion = await maybe_suggest_skill_from_turn(
                 db,
                 redis_client,
@@ -151,10 +153,25 @@ async def distill_turn_memory_job(
 ) -> dict[str, Any]:
     """Persist scoped session context and structured facts with tombstone & ordering guards."""
     from app.core.utils import AccountScope
+    from app.db.models.jarvis import JarvisChatSession
 
     del ctx
     maker = get_db_manager().get_active_session_maker()
     async with maker() as db:
+        await apply_rls_scope(db, tenant_id=tenant_id, owner_id=owner_id)
+        # Re-check authoritative session flags so temporary/disabled toggles made while queued hold.
+        effective_temp = is_temporary
+        effective_mem = memory_enabled
+        if session_id:
+            sess = await db.get(JarvisChatSession, session_id)
+            if (
+                sess is None
+                or getattr(sess, "tenantId", "default") != tenant_id
+                or getattr(sess, "ownerId", "default") != owner_id
+            ):
+                return {"status": "skipped", "reason": "session_missing_or_out_of_scope"}
+            effective_temp = effective_temp or bool(getattr(sess, "isTemporary", False))
+            effective_mem = effective_mem and bool(getattr(sess, "memoryEnabled", True))
         return await distill_turn_memory(
             db,
             session_id=session_id,
@@ -164,8 +181,8 @@ async def distill_turn_memory_job(
             scope=AccountScope(tenant_id=tenant_id, owner_id=owner_id),
             message_id=message_id,
             source_seq=source_seq,
-            is_temporary=is_temporary,
-            memory_enabled=memory_enabled,
+            is_temporary=effective_temp,
+            memory_enabled=effective_mem,
         )
 
 
@@ -204,6 +221,7 @@ async def resume_task_review_job(
     maker = get_db_manager().get_active_session_maker()
     async with maker() as db:
         with account_context(tenant_id, owner_id):
+            await apply_rls_scope(db, tenant_id=tenant_id, owner_id=owner_id)
             proposal = await db.get(JarvisProposal, proposal_id)
             if proposal is None or proposal.tenantId != tenant_id or proposal.ownerId != owner_id:
                 return {"status": "missing"}
@@ -256,5 +274,5 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = _redis_settings()
-    max_jobs = 4
+    max_jobs = max(3, get_settings().jarvis_agent_max_background_concurrency + 1)
     job_timeout = 660

@@ -165,8 +165,9 @@ async def _index_note_as_ai_memory(
     content: str,
     rel_path: str,
 ) -> bool:
-    """Persist an Obsidian note into scoped `KnowledgeEmbedding` so JARVIS recalls it."""
+    """Persist an Obsidian note into scoped `KnowledgeEmbedding` chunks so JARVIS recalls it."""
     from app.core.utils import resolve_account_scope
+    from app.db.session import commit_and_rescope
 
     scope = resolve_account_scope()
     await db.execute(
@@ -180,26 +181,35 @@ async def _index_note_as_ai_memory(
         )
         .values(isActive=False)
     )
-    excerpt = f"{title}\n\n{content[:16000]}".strip()
-    vec = await generate_gemini_embedding(db, excerpt)
-    db.add(
-        KnowledgeEmbedding(
-            tenantId=scope.tenant_id,
-            ownerId=scope.owner_id,
-            title=title[:140],
-            content=excerpt,
-            category="obsidian",
-            kind="fact",
-            sourceType="obsidian_note",
-            sourceRef=rel_path,
-            isPublic=False,
-            embeddingModel=LOCKED_EMBEDDING_MODEL,
-            dimensions=LOCKED_EMBEDDING_DIMS,
-            isActive=True,
-            embedding=vec,
+    chunks = vault_service.chunk_markdown_heading_aware(content, max_chars=2400, overlap=200) or [
+        content
+    ]
+    for idx, chunk in enumerate(chunks):
+        chunk_body = (
+            f"{title} (part {idx + 1}/{len(chunks)})\n\n{chunk}".strip()
+            if len(chunks) > 1
+            else f"{title}\n\n{chunk}".strip()
         )
-    )
-    await db.commit()
+        vec = await generate_gemini_embedding(db, chunk_body)
+        db.add(
+            KnowledgeEmbedding(
+                tenantId=scope.tenant_id,
+                ownerId=scope.owner_id,
+                title=title[:140],
+                content=chunk_body,
+                category="obsidian",
+                kind="fact",
+                sourceType="obsidian_note",
+                sourceRef=rel_path,
+                isPublic=False,
+                ingestStatus="ready" if vec is not None else "embedding_failed",
+                embeddingModel=LOCKED_EMBEDDING_MODEL,
+                dimensions=LOCKED_EMBEDDING_DIMS,
+                isActive=True,
+                embedding=vec,
+            )
+        )
+    await commit_and_rescope(db, tenant_id=scope.tenant_id, owner_id=scope.owner_id)
     return True
 
 
@@ -304,10 +314,16 @@ def create_obsidian_canvas(
 
 
 async def get_note_backlinks(db: AsyncSession, rel_path: str) -> dict[str, Any]:
-    """Return outgoing wikilinks and incoming backlinks for an Obsidian note."""
+    """Return outgoing wikilinks and incoming backlinks for a scoped Obsidian note."""
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope()
     note = (
         await db.execute(
-            select(ObsidianNoteIndex).where(ObsidianNoteIndex.relativePath == rel_path)
+            select(ObsidianNoteIndex).where(
+                *owned(ObsidianNoteIndex, scope),
+                ObsidianNoteIndex.relativePath == rel_path,
+            )
         )
     ).scalar_one_or_none()
     if note is None:
@@ -315,7 +331,15 @@ async def get_note_backlinks(db: AsyncSession, rel_path: str) -> dict[str, Any]:
 
     stem = Path(rel_path).stem.lower()
     title_low = note.title.lower()
-    all_notes = (await db.execute(select(ObsidianNoteIndex).limit(500))).scalars().all()
+    all_notes = (
+        (
+            await db.execute(
+                select(ObsidianNoteIndex).where(*owned(ObsidianNoteIndex, scope)).limit(500)
+            )
+        )
+        .scalars()
+        .all()
+    )
     incoming: list[dict[str, str]] = []
     for other in all_notes:
         if other.relativePath == rel_path:

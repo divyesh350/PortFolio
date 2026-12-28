@@ -5,8 +5,9 @@ import { ConnectedToolsPanel } from "@/components/jarvis/today/connected-tools-p
 import { NeuralCoreCanvas } from "@/components/jarvis/today/neural-core-canvas";
 import type { PendingProposalDto } from "@/components/jarvis/types";
 import { cn } from "@/lib/cn";
+import { registerClientResetListener } from "@/lib/jarvis/client-reset";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ExecutionConsole } from "../agent-inbox";
 import "./command.css";
 import { DEFAULT_REGION } from "./today-model";
@@ -48,21 +49,16 @@ export function TodayHudClient() {
     voice,
   } = workspace;
   const pendingApprovals = snapshot?.pendingProposals ?? [];
-  const [keptApprovals, setKeptApprovals] = useState<PendingProposalDto[]>([]);
-  if (
-    pendingApprovals.some(
-      (item) => !keptApprovals.some((kept) => kept.id === item.id),
-    )
-  ) {
-    const next = [...keptApprovals];
-    for (const item of pendingApprovals) {
-      if (!next.some((existing) => existing.id === item.id)) next.push(item);
-    }
-    setKeptApprovals(next);
-  }
+  const [approvedReceipts, setApprovedReceipts] = useState<
+    PendingProposalDto[]
+  >([]);
+  useEffect(
+    () => registerClientResetListener(() => setApprovedReceipts([])),
+    [],
+  );
   const reviewProposals = [
     ...pendingApprovals,
-    ...keptApprovals.filter(
+    ...approvedReceipts.filter(
       (item) => !pendingApprovals.some((pending) => pending.id === item.id),
     ),
   ];
@@ -154,8 +150,15 @@ export function TodayHudClient() {
                       proposalId={p.id}
                       payload={p.payload}
                       onResolved={(status) => {
-                        if (status === "approved") return;
-                        setKeptApprovals((prev) =>
+                        if (status === "approved") {
+                          setApprovedReceipts((prev) =>
+                            prev.some((item) => item.id === p.id)
+                              ? prev
+                              : [...prev, p],
+                          );
+                          return;
+                        }
+                        setApprovedReceipts((prev) =>
                           prev.filter((item) => item.id !== p.id),
                         );
                       }}

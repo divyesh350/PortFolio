@@ -409,7 +409,7 @@ async def import_private_sections(
             continue
         try:
             msg_id: str | None = None
-            if session_id:
+            if session_id and not is_temporary and memory_enabled:
                 msg = JarvisMessage(
                     sessionId=session_id,
                     role="user",
@@ -425,6 +425,9 @@ async def import_private_sections(
                 await db.flush()
                 msg_id = msg.id
                 await db.commit()
+                from app.db.session import apply_rls_scope
+
+                await apply_rls_scope(db, tenant_id=scope.tenant_id, owner_id=scope.owner_id)
             receipt = await persist_turn_facts(
                 db,
                 scope=scope,

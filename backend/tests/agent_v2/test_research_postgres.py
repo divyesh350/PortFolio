@@ -87,7 +87,7 @@ async def test_research_lease_recovery(postgres_app, monkeypatch):  # noqa: F811
             AsyncMock(
                 return_value={
                     "provider": "fixture",
-                    "results": [{"url": "https://example.org/info", "snippet": "Study"}],
+                    "results": [{"url": "https://fastapi.tiangolo.com/info", "snippet": "Study"}],
                 }
             ),
         )
@@ -120,7 +120,8 @@ async def test_research_lease_recovery(postgres_app, monkeypatch):  # noqa: F811
             assert not await heartbeat_task(db, task_id=task_id, scope=scope, lease_owner="old")
             row = await db.get(DurableTaskRun, task_id)
             assert (
-                row.attempt == 2 and "https://example.org/info" in row.lastCheckpointJson["reply"]
+                row.attempt == 2
+                and "https://fastapi.tiangolo.com/info" in row.lastCheckpointJson["reply"]
             )
             events = (
                 await db.scalars(select(JarvisEventJournal).order_by(JarvisEventJournal.seq))
@@ -150,7 +151,7 @@ async def test_research_lease_recovery(postgres_app, monkeypatch):  # noqa: F811
             await release.wait()
             return {
                 "provider": "fixture",
-                "results": [{"url": "https://example.org/" + query, "snippet": "Study"}],
+                "results": [{"url": "https://docs.python.org/" + query, "snippet": "Study"}],
             }
 
         monkeypatch.setattr(jobs, "web_search", blocked_search)

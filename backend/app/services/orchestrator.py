@@ -3055,6 +3055,7 @@ async def run_neural_turn(
                 llm_res = await native_turn(
                     scope=active_scope,
                     run_id=handle.run.id,
+                    conversation_id=session_id,
                     text=clean_prompt,
                     options=model_options,
                     generate=lambda **kwargs: call_llm(db, redis_client, **kwargs),

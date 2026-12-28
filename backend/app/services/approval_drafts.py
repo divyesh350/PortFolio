@@ -200,6 +200,30 @@ def evaluate_draft(proposal: JarvisProposal) -> dict[str, Any]:
             errors.append(
                 {"field": "current", "message": "Current must be a number, including zero"}
             )
+    if proposal.kind == "gmail_send":
+        from email.headerregistry import Address
+
+        for addr_field in ("to", "cc", "bcc"):
+            raw_addr = after.get(addr_field, payload.get(addr_field))
+            if raw_addr in (None, ""):
+                continue
+            entries = (
+                [e.strip() for e in raw_addr.split(",") if e.strip()]
+                if isinstance(raw_addr, str)
+                else [str(e).strip() for e in raw_addr if str(e).strip()]
+                if isinstance(raw_addr, list)
+                else [str(raw_addr)]
+            )
+            for entry in entries:
+                try:
+                    parsed_addr = Address(addr_spec=entry)
+                    if "@" not in parsed_addr.addr_spec or "." not in parsed_addr.domain:
+                        raise ValueError("Invalid domain")
+                except ValueError:
+                    errors.append(
+                        {"field": addr_field, "message": f"Invalid email address in {addr_field}"}
+                    )
+                    break
     if entity == "finance_entry" and operation == "delete":
         reason = str(after.get("reason") or after.get("voidReason") or "").strip()
         if not reason:

@@ -30,7 +30,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.core.utils import AccountScope, get_redis, owned, resolve_account_scope
@@ -92,16 +92,25 @@ def _serialize_task(task: DurableTaskRun) -> dict[str, Any]:
 async def compute_canonical_memory_stats(
     db: DatabaseSession, scope: AccountScope
 ) -> dict[str, Any]:
-    """Single scoped aggregate query shared across Today, Brain, and diagnostic APIs (PRD §7.1)."""
+    """Single scoped aggregate query shared across Today, Brain, and diagnostic APIs (PRD §7.1).
+
+    Reconciles activeFacts == indexedFacts + pendingFacts + failedFacts using the exact same
+    eligibility predicate as `rag/backfill.py`, keeping vault chunks separate (no double-count).
+    """
+    now = datetime.now(UTC)
+    eligible_fact_filters = (
+        KnowledgeEmbedding.tenantId == scope.tenant_id,
+        KnowledgeEmbedding.ownerId == scope.owner_id,
+        KnowledgeEmbedding.isActive.is_(True),
+        KnowledgeEmbedding.status.in_(("confirmed", "saved", "ready")),
+        KnowledgeEmbedding.ingestStatus != "forgotten",
+        KnowledgeEmbedding.sourceType.notin_(("obsidian", "obsidian_note", "chat_session")),
+        or_(KnowledgeEmbedding.expiresAt.is_(None), KnowledgeEmbedding.expiresAt > now),
+    )
     active_facts = int(
         (
             await db.execute(
-                select(func.count(KnowledgeEmbedding.id)).where(
-                    KnowledgeEmbedding.tenantId == scope.tenant_id,
-                    KnowledgeEmbedding.ownerId == scope.owner_id,
-                    KnowledgeEmbedding.isActive.is_(True),
-                    KnowledgeEmbedding.status.in_(("confirmed", "saved", "ready")),
-                )
+                select(func.count(KnowledgeEmbedding.id)).where(*eligible_fact_filters)
             )
         ).scalar_one()
         or 0
@@ -110,10 +119,7 @@ async def compute_canonical_memory_stats(
         (
             await db.execute(
                 select(func.count(KnowledgeEmbedding.id)).where(
-                    KnowledgeEmbedding.tenantId == scope.tenant_id,
-                    KnowledgeEmbedding.ownerId == scope.owner_id,
-                    KnowledgeEmbedding.isActive.is_(True),
-                    KnowledgeEmbedding.status.in_(("confirmed", "saved", "ready")),
+                    *eligible_fact_filters,
                     KnowledgeEmbedding.embedding.is_not(None),
                     KnowledgeEmbedding.embeddingVersion >= 2,
                     KnowledgeEmbedding.embeddingError.is_(None),
@@ -126,11 +132,12 @@ async def compute_canonical_memory_stats(
         (
             await db.execute(
                 select(func.count(KnowledgeEmbedding.id)).where(
-                    KnowledgeEmbedding.tenantId == scope.tenant_id,
-                    KnowledgeEmbedding.ownerId == scope.owner_id,
-                    KnowledgeEmbedding.isActive.is_(True),
-                    KnowledgeEmbedding.embedding.is_(None),
+                    *eligible_fact_filters,
                     KnowledgeEmbedding.embeddingError.is_(None),
+                    or_(
+                        KnowledgeEmbedding.embedding.is_(None),
+                        KnowledgeEmbedding.embeddingVersion < 2,
+                    ),
                 )
             )
         ).scalar_one()
@@ -140,9 +147,7 @@ async def compute_canonical_memory_stats(
         (
             await db.execute(
                 select(func.count(KnowledgeEmbedding.id)).where(
-                    KnowledgeEmbedding.tenantId == scope.tenant_id,
-                    KnowledgeEmbedding.ownerId == scope.owner_id,
-                    KnowledgeEmbedding.isActive.is_(True),
+                    *eligible_fact_filters,
                     KnowledgeEmbedding.embeddingError.is_not(None),
                 )
             )
@@ -189,7 +194,7 @@ async def compute_canonical_memory_stats(
     )
     return {
         "scope": {"tenantId": scope.tenant_id, "ownerId": scope.owner_id},
-        "asOf": datetime.now(UTC).isoformat(),
+        "asOf": now.isoformat(),
         "activeFacts": active_facts,
         "indexedFacts": indexed_facts,
         "pendingFacts": pending_facts,
@@ -225,6 +230,7 @@ async def replay_scoped_events(
         from app.db.session import apply_rls_scope, get_db_manager
 
         current = cursor
+        gap_emitted_for: int | None = None
         if follow:
             yield "retry: 1500\n\n"
         for tick in range(15 if follow else 1):
@@ -243,7 +249,8 @@ async def replay_scoped_events(
                 events, gap = await replay_events_after(
                     db, scope=scope, after_seq=current, run_id=runId
                 )
-            if gap:
+            if gap and gap_emitted_for != current:
+                gap_emitted_for = current
                 gap_frame = {"type": "snapshot.required", "afterSeq": current}
                 yield f"event: snapshot.required\ndata: {json.dumps(gap_frame)}\n\n"
             for ev in events:
@@ -337,11 +344,11 @@ async def retry_task_v2(
         raise HTTPException(status_code=404, detail="Task not found")
     if (
         original.status not in {"failed", "cancelled"}
-        or original.kind != "specialist.research"
+        or not str(original.kind or "").startswith("specialist.")
         or agent_runtime_version() != "v2"
     ):
         raise HTTPException(
-            status_code=409, detail="This task cannot be retried by the research worker"
+            status_code=409, detail="This task cannot be retried by the specialist worker"
         )
     if int(original.attempt or 0) >= int(original.maxAttempts or 3):
         raise HTTPException(status_code=409, detail="Maximum retry attempts reached for this task")

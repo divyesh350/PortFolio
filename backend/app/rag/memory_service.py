@@ -785,10 +785,9 @@ async def _is_tombstoned(
         clauses.append(
             (MemoryTombstone.scope == "memory") & (MemoryTombstone.targetKey == memory_id)
         )
-    if topic:
-        clauses.append(
-            (MemoryTombstone.scope == "topic") & (MemoryTombstone.targetKey == topic.lower())
-        )
+    topic_norm = _norm_text(topic) if topic else ""
+    if topic_norm:
+        clauses.append(MemoryTombstone.scope == "topic")
     if not clauses:
         return False
     rows = (
@@ -810,6 +809,10 @@ async def _is_tombstoned(
     if ref_time.tzinfo is None:
         ref_time = ref_time.replace(tzinfo=UTC)
     for row in rows:
+        if row.scope == "topic":
+            needle = _norm_text(row.targetKey or "")
+            if not needle or needle not in topic_norm:
+                continue
         cutoff = row.deletedBefore
         if cutoff.tzinfo is None:
             cutoff = cutoff.replace(tzinfo=UTC)
@@ -937,6 +940,7 @@ async def persist_turn_facts(
             subject_key=fact.subject_key,
             source_message_id=message_id,
             session_id=session_id,
+            topic=f"{fact.title} {fact.content}",
             item_created_at=created_at,
         ):
             skipped_count += 1
@@ -1061,9 +1065,7 @@ async def persist_turn_facts(
                 latest_active is not None
                 and fact.fact_type != "historical"
                 and not should_supersede
-                and not fact.subject_key.startswith("note.")
-                and not fact.subject_key.startswith("preference.")
-                and not fact.subject_key.startswith("goal.")
+                and _norm_text(latest_active.content) != norm_new
             )
             row_status = "needs_review" if (fact.needs_review or has_material_conflict) else "saved"
 

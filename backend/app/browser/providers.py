@@ -167,7 +167,7 @@ async def list_browser_provider_options(
             "id": "anchor",
             "name": "Anchor Browser",
             "configured": anchor_ready,
-            "cost": "Cloud stealth profiles",
+            "cost": "Cloud isolated profiles",
             "bestFor": "Anti-bot job portals & persistent cloud profiles",
             "recommended": recommended == "anchor",
             "missingKey": None if keys.get("anchor_api_key") else "ANCHOR_API_KEY",
@@ -259,7 +259,7 @@ async def _resolve_remote_cdp_endpoint(db: AsyncSession, provider: str) -> tuple
             resp = await client.post(
                 "https://api.onkernel.com/browsers",
                 headers={"Authorization": f"Bearer {api_key}"},
-                json={"stealth": True},
+                json={"stealth": False},
             )
             resp.raise_for_status()
             data = resp.json()
@@ -366,11 +366,7 @@ async def execute_browser_session(
                 {"headers": {"Authorization": f"Bearer {obscura_token}"}} if obscura_token else {}
             )
             browser = await p.chromium.connect_over_cdp(cdp_url, **connect_kwargs)
-            context = (
-                browser.contexts[0]
-                if browser.contexts
-                else await browser.new_context(viewport={"width": 1280, "height": 720})
-            )
+            context = await browser.new_context(viewport={"width": 1280, "height": 720})
             await context.route("**/*", ssrf_route_guard)
             cookies = await load_vault_cookies_for_site(db, session_row.site)
             if cookies:

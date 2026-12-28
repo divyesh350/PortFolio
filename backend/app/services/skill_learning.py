@@ -211,9 +211,20 @@ async def rollback_skill_version(db: AsyncSession, skill: JarvisSkill) -> SkillV
     parent.status = "active"
     skill.currentVersionId = parent.id
     parent_manifest = parent.manifest if isinstance(parent.manifest, dict) else {}
-    restored = str(parent_manifest.get("instructions") or "").strip()
-    if restored:
-        skill.description = restored
+    restored_desc = str(parent_manifest.get("description") or "").strip()
+    restored_instr = str(parent_manifest.get("instructions") or "").strip()
+    if restored_desc:
+        skill.description = restored_desc
+    if restored_instr and skill.vaultPath:
+        import contextlib
+
+        from app.core.config import get_settings
+        from app.obsidian.vault_service import resolve_safe_vault_path, write_note_atomic
+
+        with contextlib.suppress(OSError, ValueError):
+            target = resolve_safe_vault_path(get_settings().obsidian_vault_path, skill.vaultPath)
+            if target.is_file():
+                write_note_atomic(target, restored_instr)
     await db.flush()
     return parent
 

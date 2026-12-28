@@ -99,18 +99,25 @@ async def maybe_suggest_skill_from_turn(
         max_tokens=450,
     )
     raw_text = str(llm_res.get("text") or "").strip()
+    llm_declined = False
     if raw_text:
         m = re.search(r"\{.*\}", raw_text, re.DOTALL)
         if m:
             try:
                 parsed = json.loads(m.group(0))
-                if isinstance(parsed, dict) and parsed.get("shouldSuggest"):
-                    draft = parsed
+                if isinstance(parsed, dict):
+                    if parsed.get("shouldSuggest"):
+                        draft = parsed
+                    elif "shouldSuggest" in parsed:
+                        llm_declined = True
             except json.JSONDecodeError:
                 draft = None
 
+    if llm_declined:
+        return None
+
     if draft is None and substantial_tools:
-        # Deterministic fallback for obvious repeatable workflows
+        # Deterministic fallback only when LLM returned unusable/empty output.
         base_name = prompt.strip()[:48].rstrip(".?!")
         cat = (
             "research"
@@ -137,7 +144,25 @@ async def maybe_suggest_skill_from_turn(
 
     slug = _slugify(str(draft.get("slug") or draft.get("name") or "custom-skill"))
     if slug in existing_slugs:
-        slug = f"{slug}-{datetime.now(UTC).strftime('%m%d')}"
+        return None
+    from sqlalchemy import select
+
+    pending_props = (
+        (
+            await db.execute(
+                select(JarvisProposal.payload).where(
+                    JarvisProposal.tenantId == scope.tenant_id,
+                    JarvisProposal.ownerId == scope.owner_id,
+                    JarvisProposal.kind == "skill_create",
+                    JarvisProposal.status == "pending",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if any(isinstance(p, dict) and p.get("slug") == slug for p in pending_props):
+        return None
 
     payload = {
         "slug": slug,

@@ -75,6 +75,11 @@ async def decide_proposal_with_side_effect(
     if invalid:
         proposal.status = invalid
         proposal.resolvedAt = now
+        await mark_thread_resume_pending(
+            db,
+            proposal=proposal,
+            decision_id=f"invalid:{proposal.id}:{invalid}",
+        )
         if commit:
             await db.commit()
         else:
@@ -117,14 +122,22 @@ async def decide_proposal_with_side_effect(
         proposal.decidedBy = proposal.actorId or proposal.ownerId
         if action == "approve":
             proposal.approvedAt = now
-        submit_res = await decide_submission(db, redis_client, proposal_id, action)
+        submit_scope = AccountScope(
+            tenant_id=str(proposal.tenantId or "default"),
+            owner_id=str(proposal.ownerId or "default"),
+        )
+        submit_res = await decide_submission(
+            db, redis_client, proposal_id, action, scope=submit_scope, commit=False
+        )
+        pending_cmd = submit_res.pop("_pendingCommand", None)
         if action == "approve":
-            if submit_res.get("success"):
-                await mark_operation_succeeded(db, operation, receipt=submit_res)
-            else:
+            if submit_res.get("success") is False:
                 await mark_operation_failed(
                     db, operation, error_code="browser_submit_failed", receipt=submit_res
                 )
+            else:
+                # Worker has not confirmed click/submission yet; stay dispatching until callback.
+                submit_res["status"] = "dispatching"
         await mark_thread_resume_pending(
             db,
             proposal=proposal,
@@ -134,6 +147,23 @@ async def decide_proposal_with_side_effect(
             await db.commit()
         else:
             await db.flush()
+        if pending_cmd and redis_client is not None:
+            from redis.exceptions import RedisError
+
+            from app.browser.session_manager import browser_ctrl_channel
+
+            sid = pending_cmd["sessionId"]
+            try:
+                listeners = await redis_client.publish(
+                    browser_ctrl_channel(sid), json.dumps(pending_cmd["command"])
+                )
+            except (RedisError, OSError):
+                listeners = 0
+            if not listeners and action == "approve":
+                raise HTTPException(
+                    503,
+                    "Approval recorded. Delivery unconfirmed. Check the application manually before retrying.",
+                )
         return submit_res
     proposal.resolvedAt = now
     proposal.decidedBy = proposal.actorId or proposal.ownerId
@@ -254,6 +284,13 @@ async def decide_proposal_with_side_effect(
                 "Proposal %s execution interrupted: %s", proposal_id, type(error).__name__
             )
             await db.rollback()
+            from app.db.session import apply_rls_scope
+
+            await apply_rls_scope(
+                db,
+                tenant_id=str(proposal.tenantId or "default"),
+                owner_id=str(proposal.ownerId or "default"),
+            )
             await db.refresh(proposal)
             await db.refresh(handle.run)
             status = proposal.status
@@ -277,6 +314,9 @@ async def decide_proposal_with_side_effect(
                     "runId": handle.run.id,
                     "result": result,
                 }
+                operation = await reserve_operation(
+                    db, proposal, actor_id=proposal.actorId or proposal.ownerId
+                )
                 if status == "unknown":
                     await mark_operation_unknown(db, operation, error_code="ambiguous_timeout")
                 else:

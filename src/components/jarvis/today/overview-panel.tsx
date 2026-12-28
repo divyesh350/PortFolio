@@ -158,7 +158,7 @@ export default function OverviewPanel({
               {
                 href: "/obsidian",
                 name: "Obsidian Vault",
-                hint: `${pulse?.memory.indexedNotes ?? 0} notes`,
+                hint: pulse ? `${pulse.memory.indexedNotes} notes` : "—",
               },
               {
                 href: "/browser",

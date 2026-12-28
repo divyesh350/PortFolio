@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import require_admin
 from app.core.config import get_settings
 from app.core.security import AdminSessionPayload
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.session import get_db_session
 from app.obsidian.vault_service import resolve_safe_vault_path, write_note_atomic
@@ -60,8 +61,11 @@ async def list_notes(
     folder: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
 ) -> list[dict[str, Any]]:
-    query = select(ObsidianNoteIndex).order_by(
-        ObsidianNoteIndex.folder.asc(), ObsidianNoteIndex.title.asc()
+    scope = resolve_account_scope()
+    query = (
+        select(ObsidianNoteIndex)
+        .where(*owned(ObsidianNoteIndex, scope))
+        .order_by(ObsidianNoteIndex.folder.asc(), ObsidianNoteIndex.title.asc())
     )
     if folder:
         query = query.where(ObsidianNoteIndex.folder == folder)
@@ -90,17 +94,31 @@ async def get_note(
     path: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
+    offset: int = Query(default=0, ge=0),
+    max_chars: int = Query(default=64000, ge=1000, le=500000),
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     note = (
-        await db.execute(select(ObsidianNoteIndex).where(ObsidianNoteIndex.relativePath == path))
+        await db.execute(
+            select(ObsidianNoteIndex).where(
+                *owned(ObsidianNoteIndex, scope),
+                ObsidianNoteIndex.relativePath == path,
+            )
+        )
     ).scalar_one_or_none()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found")
     content: str | None = None
+    total_chars = 0
+    truncated = False
     try:
         vault_path = resolve_safe_vault_path(get_settings().obsidian_vault_path, note.relativePath)
         if vault_path.is_file():
-            content = vault_path.read_text(encoding="utf-8", errors="replace")
+            full_text = vault_path.read_text(encoding="utf-8", errors="replace")
+            total_chars = len(full_text)
+            sliced = full_text[offset : offset + max_chars]
+            content = sliced
+            truncated = (offset + len(sliced)) < total_chars
     except (OSError, ValueError):
         content = None
     return {
@@ -115,6 +133,9 @@ async def get_note(
         "isPublic": note.isPublic,
         "chunkCount": note.chunkCount,
         "content": content,
+        "offset": offset,
+        "totalChars": total_chars,
+        "truncated": truncated,
         "lastIndexedAt": note.lastIndexedAt.isoformat(),
     }
 
@@ -169,9 +190,13 @@ async def search_notes(
     q: str = Query(..., min_length=1),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[dict[str, Any]]:
+    scope = resolve_account_scope()
     query = (
         select(ObsidianNoteIndex)
-        .where(ObsidianNoteIndex.title.ilike(f"%{q}%"))
+        .where(
+            *owned(ObsidianNoteIndex, scope),
+            ObsidianNoteIndex.title.ilike(f"%{q}%"),
+        )
         .order_by(ObsidianNoteIndex.lastIndexedAt.desc())
         .limit(limit)
     )

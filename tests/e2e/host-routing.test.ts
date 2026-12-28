@@ -10,6 +10,18 @@ for (const [host, path, expected] of [
   ["portfolio.test", "/admin", "/admin/login"],
   ["portfolio.test", "/chat", "/login"],
   ["assistant.test", "/today", "/login"],
+  ["assistant.test", "/tasks", "/login"],
+  ["assistant.test", "/agents", "/login"],
+  ["assistant.test", "/career", "/login"],
+  ["assistant.test", "/mail", "/login"],
+  ["assistant.test", "/brain", "/login"],
+  ["assistant.test", "/skills", "/login"],
+  ["assistant.test", "/artifacts", "/login"],
+  ["assistant.test", "/life-os", "/login"],
+  ["assistant.test", "/obsidian", "/login"],
+  ["assistant.test", "/browser", "/login"],
+  ["assistant.test", "/recruiter", "/login"],
+  ["assistant.test", "/settings", "/login"],
 ] as const) {
   test(host + path, async (t) => {
     const old = process.env.JARVIS_HOST;

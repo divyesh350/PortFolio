@@ -39,13 +39,13 @@ async def test_research_graph_uses_free_read_and_retains_sources():
     search = AsyncMock(
         return_value={
             "provider": "fixture",
-            "results": [{"url": "https://example.org/info", "snippet": "A study"}],
+            "results": [{"url": "https://fastapi.tiangolo.com/info", "snippet": "A study"}],
         }
     )
     generate = AsyncMock(return_value={"text": "A study [1]"})
     result = await research(make_task(), None, None, search, generate)
     assert result.state == RunState.SUCCEEDED
-    assert result.evidence_ids and "https://example.org/info" in result.reply
+    assert result.evidence_ids and "https://fastapi.tiangolo.com/info" in result.reply
     search.assert_awaited_once_with(None, "Study", free_only=True)
     assert generate.await_args.kwargs["free_only"]
 
@@ -68,7 +68,7 @@ async def test_unverified_references_do_not_complete(answer):
     search = AsyncMock(
         return_value={
             "provider": "fixture",
-            "results": [{"url": "https://example.org/info", "snippet": "Study"}],
+            "results": [{"url": "https://fastapi.tiangolo.com/info", "snippet": "Study"}],
         }
     )
     result = await research(

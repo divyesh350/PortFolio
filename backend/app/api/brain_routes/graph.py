@@ -160,7 +160,7 @@ async def _build_graph_payload(
             "sublabel": r.fileName,
             "category": "resume",
             "kind": "source",
-            "isPublic": True,
+            "isPublic": False,
             "isActive": r.isActive,
             "sourceType": "resume",
             "sourceRef": r.fileName,
@@ -586,7 +586,14 @@ async def get_brain_node_detail(
             elif mem.sourceType == "resume":
                 resume = (
                     await db.execute(
-                        select(ResumeDocument).order_by(desc(ResumeDocument.version)).limit(1)
+                        select(ResumeDocument)
+                        .where(
+                            ResumeDocument.isActive.is_(True),
+                            ResumeDocument.tenantId == scope.tenant_id,
+                            ResumeDocument.ownerId == scope.owner_id,
+                        )
+                        .order_by(desc(ResumeDocument.version))
+                        .limit(1)
                     )
                 ).scalar_one_or_none()
                 if resume:

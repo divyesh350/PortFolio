@@ -137,10 +137,20 @@ async def list_prs(scope, repo):
                     raise ValueError("Connector read failed")
                 data = response.structured_content
                 if data is None:
-                    raw = response.content[0].text
-                    if len(raw) > 500000:
+                    content_blocks = response.content or []
+                    first_text = next(
+                        (
+                            blk.text
+                            for blk in content_blocks
+                            if isinstance(getattr(blk, "text", None), str)
+                        ),
+                        None,
+                    )
+                    if first_text is None:
+                        raise ValueError("Empty connector response")
+                    if len(first_text) > 500000:
                         raise ValueError("Result too large")
-                    data = json.loads(raw)
+                    data = json.loads(first_text)
                 return ToolResult(
                     call_id="list",
                     tool=TOOL,
@@ -174,5 +184,5 @@ async def list_prs(scope, repo):
         InMemoryReceiptStore(),
     )
     if result.status != "ok":
-        raise ValueError("Read unavailable")
+        raise ValueError(result.user_message or result.error_code or "Read unavailable")
     return result.data

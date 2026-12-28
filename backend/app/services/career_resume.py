@@ -99,11 +99,14 @@ async def review_resume(db: AsyncSession, data: bytes) -> dict[str, Any]:
         fields["yearsExperience"] = str(years)
     skills = parsed.get("skills")
     if isinstance(skills, list):
+
+        def _skill_present(raw_skill: str) -> bool:
+            s = raw_skill.lower()
+            return bool(re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", normalized))
+
         fields["skills"] = ", ".join(
             dict.fromkeys(
-                clean(s, 64)
-                for s in skills[:60]
-                if clean(s, 64) and clean(s, 64).lower() in normalized
+                clean(s, 64) for s in skills[:60] if clean(s, 64) and _skill_present(clean(s, 64))
             )
         )
     roles = []

@@ -22,8 +22,40 @@ ABANDONED_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 
 
+async def check_gmail_message_receipt(db: AsyncSession, proposal: JarvisProposal) -> str | None:
+    """Look up an ambiguous send via its deterministic RFC Message-ID before staying unknown."""
+    from urllib.parse import quote
+
+    import httpx
+
+    from app.services.gmail_monitor import get_valid_google_access_token
+
+    if not proposal.tenantId or not proposal.ownerId:
+        return None
+    try:
+        access_token, _ = await get_valid_google_access_token(
+            db, scope=AccountScope(proposal.tenantId, proposal.ownerId)
+        )
+        if not access_token:
+            return None
+        query = quote(f"rfc822msgid:approval-{proposal.id}@jarvis.invalid", safe="")
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"https://gmail.googleapis.com/gmail/v1/users/me/messages?q={query}&maxResults=1",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            if not resp.is_success:
+                return None
+            messages = resp.json().get("messages") or []
+            if messages and isinstance(messages[0].get("id"), str):
+                return messages[0]["id"]
+    except Exception as exc:
+        logger.warning("Gmail receipt lookup skipped for %s: %s", proposal.id, type(exc).__name__)
+    return None
+
+
 async def recover_abandoned_gmail(db: AsyncSession) -> None:
-    """Surface abandoned sends without re-sending a possibly delivered message."""
+    """Reconcile abandoned sends via RFC Message-ID receipt before marking unknown."""
     abandoned = (
         await db.scalars(
             select(JarvisProposal)
@@ -38,12 +70,30 @@ async def recover_abandoned_gmail(db: AsyncSession) -> None:
         )
     ).all()
     from app.services.action_ledger import (
+        mark_operation_succeeded,
         mark_operation_unknown,
         reserve_operation,
         stamp_proposal_operation_key,
     )
 
     for proposal in abandoned:
+        stamp_proposal_operation_key(proposal)
+        operation = await reserve_operation(db, proposal, actor_id=proposal.ownerId)
+        receipt_id = await check_gmail_message_receipt(db, proposal)
+        if receipt_id:
+            proposal.status = "approved"
+            proposal.executionReceipt = {
+                **(proposal.executionReceipt or {}),
+                "status": "approved",
+                "result": {"ok": True, "messageId": receipt_id, "reconciled": True},
+            }
+            await mark_operation_succeeded(
+                db,
+                operation,
+                receipt=proposal.executionReceipt,
+                provider_receipt_id=receipt_id,
+            )
+            continue
         proposal.status = "unknown"
         proposal.executionReceipt = {
             **(proposal.executionReceipt or {}),
@@ -53,8 +103,6 @@ async def recover_abandoned_gmail(db: AsyncSession) -> None:
                 "error": "Delivery worker stopped before recording an outcome.",
             },
         }
-        stamp_proposal_operation_key(proposal)
-        operation = await reserve_operation(db, proposal, actor_id=proposal.ownerId)
         if operation.status not in {"succeeded", "failed", "cancelled"}:
             await mark_operation_unknown(db, operation, error_code="abandoned")
     await db.commit()

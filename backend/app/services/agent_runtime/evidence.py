@@ -38,7 +38,15 @@ _PLACEHOLDER_DOMAINS: frozenset[str] = frozenset(
         "test.com",
         "placeholder.com",
         "yourdomain.com",
+        "company.com",
     }
+)
+
+_FAKE_PHONE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?:\+?1[-.\s]?)?(?:\(?555\)?[-.\s]?)\d{3}[-.\s]?\d{4}"),
+    re.compile(r"(?:\+?91[-.\s]?)?98765[-.\s]?43210"),
+    re.compile(r"(?:\+?\d{1,3}[-.\s]?)?(?:12345[-.\s]?67890|0123456789)"),
+    re.compile(r"\b(\d)\1{7,}\b"),
 )
 
 _LEAD_FIELDS: tuple[str, ...] = (
@@ -62,6 +70,9 @@ _PLACES_HONEST_ABSENT_RE = re.compile(
     r"\b(?:not\s+configured|unavailable|not\s+retrieved|failed|couldn'?t\s+reach|no\s+places)\b",
     re.I,
 )
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s)\]>\"']+", re.I)
+_PHONE_CLAIM_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
+_EMAIL_CLAIM_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
 
 def compute_evidence_hash(*parts: str) -> str:
@@ -71,17 +82,56 @@ def compute_evidence_hash(*parts: str) -> str:
 
 
 def is_placeholder_contact(value: str | int | float | None) -> bool:
-    """Return True if an email or URL uses an example/placeholder domain."""
+    """Return True if an email, URL, or phone looks like a fake/example placeholder."""
     if not isinstance(value, str) or not value.strip():
         return False
     raw = value.strip().lower()
     if "@" in raw:
         domain = raw.rsplit("@", 1)[-1].strip("<>.,; ")
-        return domain in _PLACEHOLDER_DOMAINS or domain.endswith(".example")
+        return domain in _PLACEHOLDER_DOMAINS or domain.endswith((".example", ".invalid", ".test"))
     if raw.startswith(("http://", "https://")):
-        host = (urlparse(raw).hostname or "").lower()
-        return host in _PLACEHOLDER_DOMAINS or host.endswith(".example")
-    return raw in _PLACEHOLDER_DOMAINS or raw.endswith(".example")
+        parsed = urlparse(raw)
+        if parsed.scheme not in {"http", "https"}:
+            return True
+        host = (parsed.hostname or "").lower()
+        return host in _PLACEHOLDER_DOMAINS or host.endswith((".example", ".invalid", ".test"))
+    if any(pat.search(raw) for pat in _FAKE_PHONE_PATTERNS):
+        return True
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) >= 8 and len(set(digits)) == 1:
+        return True
+    return raw in _PLACEHOLDER_DOMAINS or raw.endswith((".example", ".invalid"))
+
+
+def verify_claim_citations(
+    reply: str,
+    evidence_by_index: dict[int, dict[str, Any]],
+) -> list[str]:
+    """Check cited [n] sentences for ungrounded phone/email/number assertions against excerpts."""
+    issues: list[str] = []
+    if not reply or not evidence_by_index:
+        return issues
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", reply):
+        indices = [int(n) for n in re.findall(r"\[(\d{1,3})\]", sentence)]
+        if not indices:
+            continue
+        blob = " ".join(
+            " ".join(
+                str(evidence_by_index.get(idx, {}).get(k) or "")
+                for k in ("source_title", "excerpt", "source_url")
+            )
+            for idx in indices
+        )
+        blob_digits = re.sub(r"\D", "", blob)
+        blob_low = blob.lower()
+        for email in _EMAIL_CLAIM_RE.findall(sentence):
+            if email.lower() not in blob_low:
+                issues.append(f"UNSUPPORTED_EMAIL:{email}")
+        for phone in _PHONE_CLAIM_RE.findall(sentence):
+            digits = re.sub(r"\D", "", phone)
+            if len(digits) >= 8 and digits[-8:] not in blob_digits:
+                issues.append("UNSUPPORTED_PHONE")
+    return sorted(set(issues))
 
 
 def validate_leads(
@@ -114,7 +164,8 @@ def validate_leads(
                     or evidence_by_id[ref].source_kind in {"web", "browser"}
                 ]
             if not refs or (
-                field_name in {"email", "website"} and is_placeholder_contact(observed.value)
+                field_name in {"email", "website", "phone"}
+                and is_placeholder_contact(observed.value)
             ):
                 observed.value = None
                 observed.evidence_ids = []
@@ -156,7 +207,7 @@ def validate_response_claims(
     executed_providers: set[str],
     has_send_receipt: bool = False,
 ) -> tuple[str, list[str]]:
-    """Audit synthesized reply text for unsubstantiated tool/provider claims.
+    """Audit synthesized reply text for unsubstantiated tool/provider/contact claims.
 
     Returns `(safe_reply, warnings)` without prepending misleading notices to honest
     "provider unavailable" responses.
@@ -176,19 +227,27 @@ def validate_response_claims(
         warnings.append("UNVERIFIED_SEND_CLAIM")
         text = "No email was sent — there is no verified send receipt for this turn."
 
-    # Flag placeholder contact leaks in prose if any sneak past lead DTO filtering.
-    for domain in _PLACEHOLDER_DOMAINS:
-        if re.search(rf"\b[A-Za-z0-9._%+-]+@{re.escape(domain)}\b", text, re.I):
+    # Redact placeholder emails, fake phones, and placeholder URLs in prose.
+    for match in list(_EMAIL_CLAIM_RE.findall(text)):
+        if is_placeholder_contact(match):
             warnings.append("PLACEHOLDER_CONTACT_REDACTED")
-            text = re.sub(
-                rf"\b[A-Za-z0-9._%+-]+@{re.escape(domain)}\b",
-                "[redacted-placeholder]",
-                text,
-                flags=re.I,
-            )
+            text = text.replace(match, "[redacted-placeholder]")
+    for url in list(_URL_IN_TEXT_RE.findall(text)):
+        if is_placeholder_contact(url):
+            warnings.append("PLACEHOLDER_URL_REDACTED")
+            text = text.replace(url, "[redacted-placeholder-url]")
+    for phone in list(_PHONE_CLAIM_RE.findall(text)):
+        if is_placeholder_contact(phone):
+            warnings.append("PLACEHOLDER_PHONE_REDACTED")
+            text = text.replace(phone, "[redacted-placeholder-phone]")
 
-    _ = evidence_by_id  # Reserved for citation-level span verification in synthesis.
-    return text, warnings
+    if evidence_by_id:
+        indexed = {
+            i: ref.model_dump(mode="json") for i, ref in enumerate(evidence_by_id.values(), 1)
+        }
+        claim_issues = verify_claim_citations(text, indexed)
+        warnings.extend(claim_issues)
+    return text, sorted(set(warnings))
 
 
 def evidence_to_dict(ref: EvidenceRef) -> dict[str, Any]:

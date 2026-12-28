@@ -2,36 +2,61 @@
 import { useState } from "react";
 import { z } from "zod";
 
+const httpsUrl = z.url().refine((value) => {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}, "HTTPS URL required");
+
 const reply = z.object({
   status: z
     .enum(["disabled", "connected", "disconnected", "authorization_required"])
     .optional(),
-  url: z.url().optional(),
+  url: httpsUrl.optional(),
+  revoked: z.boolean().optional(),
   items: z
-    .array(z.object({ number: z.number(), title: z.string(), url: z.url() }))
+    .array(z.object({ number: z.number(), title: z.string(), url: httpsUrl }))
     .optional(),
 });
 
 export function GithubReader() {
   const [result, setResult] = useState<z.infer<typeof reply>>();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function load(action: "" | "/authorize" | "/pulls", repo?: string) {
-    setFailed(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  async function load(
+    action: "" | "/authorize" | "/pulls" | "/disconnect",
+    repo?: string,
+  ) {
+    setFailed(null);
     setBusy(true);
     setResult(undefined);
     try {
       const [owner, name] = repo?.trim().split("/") ?? [];
-      const response = await fetch("/api/jarvis/connections/github" + action, {
-        method: action ? "POST" : "GET",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: repo ? JSON.stringify({ owner, repo: name }) : undefined,
-      });
-      if (!response.ok) throw Error();
+      const isDisconnect = action === "/disconnect";
+      const response = await fetch(
+        "/api/jarvis/connections/github" + (isDisconnect ? "" : action),
+        {
+          method: isDisconnect ? "DELETE" : action ? "POST" : "GET",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: repo ? JSON.stringify({ owner, repo: name }) : undefined,
+        },
+      );
+      if (!response.ok) {
+        const err = (await response.json().catch(() => null)) as {
+          detail?: string;
+        } | null;
+        throw new Error(err?.detail || `HTTP ${response.status}`);
+      }
       setResult(reply.parse(await response.json()));
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailed(
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not load GitHub. Check repository access and connection settings.",
+      );
     } finally {
       setBusy(false);
     }
@@ -54,12 +79,7 @@ export function GithubReader() {
         {busy ? "Checking…" : "Check connection"}
       </button>
       <div aria-live="polite">
-        {failed && (
-          <p>
-            Could not load GitHub. Check repository access and connection
-            settings.
-          </p>
-        )}
+        {failed && <p>{failed}</p>}
         {result?.status === "disabled" && (
           <p>The server has no active Composio configuration.</p>
         )}
@@ -103,6 +123,14 @@ export function GithubReader() {
             />
             <button className="underline" type="submit">
               List open PRs
+            </button>
+            <button
+              className="underline"
+              type="button"
+              disabled={busy}
+              onClick={() => void load("/disconnect")}
+            >
+              Disconnect
             </button>
           </form>
         )}

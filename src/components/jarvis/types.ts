@@ -429,6 +429,9 @@ export interface JobApplicationDto {
   matchScore: number;
   matchReasons: string[];
   missingSkills?: string[];
+  salaryRange?: string | null;
+  postingDate?: string | null;
+  possiblyStale?: boolean | null;
   status: string;
   coverNote: string | null;
   draftAnswers?: Record<string, string> | null;

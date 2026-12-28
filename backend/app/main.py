@@ -127,6 +127,42 @@ async def _scheduled_job_scout(redis_client: Redis | None = None) -> None:
             await redis_client.set(f"{key}:last", f"{today} · {result}")
 
 
+async def _scheduled_memory_compactor(redis_client: Redis | None = None) -> None:
+    from app.core.utils import account_context
+    from app.db.session import apply_rls_scope
+    from app.rag.memory_compactor import run_memory_compactor
+
+    if redis_client is not None:
+        today_key = f"jarvis:leader:memory_compactor:{datetime.now(UTC).date()}"
+        if not await redis_client.set(today_key, "1", nx=True, ex=3600):
+            return
+    maker = get_db_manager().get_active_session_maker()
+    for tenant, owner in await _iter_active_scopes(maker):
+        with account_context(tenant, owner):
+            async with maker() as db:
+                await apply_rls_scope(db, tenant_id=tenant, owner_id=owner)
+                await run_memory_compactor(db)
+
+
+async def _scheduled_event_retention_prune(redis_client: Redis | None = None) -> None:
+    from datetime import timedelta
+
+    from sqlalchemy import delete
+
+    from app.db.models.workflow import JarvisEventJournal
+
+    if redis_client is not None:
+        today_key = f"jarvis:leader:event_prune:{datetime.now(UTC).date()}"
+        if not await redis_client.set(today_key, "1", nx=True, ex=3600):
+            return
+    days = get_settings().jarvis_event_retention_days
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    maker = get_db_manager().get_active_session_maker()
+    async with maker() as db:
+        await db.execute(delete(JarvisEventJournal).where(JarvisEventJournal.occurredAt < cutoff))
+        await db.commit()
+
+
 async def _scheduled_storage_guard(redis_client: Redis | None = None) -> None:
     maker = get_db_manager().get_active_session_maker()
     try:
@@ -406,6 +442,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _scheduled_task_review_recovery,
         IntervalTrigger(seconds=30),
         id="task_review_recovery",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_memory_compactor,
+        CronTrigger(hour=2, minute=30, timezone="Asia/Kolkata"),
+        args=[redis_client],
+        id="memory_compactor_daily",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_event_retention_prune,
+        CronTrigger(hour=3, minute=15, timezone="Asia/Kolkata"),
+        args=[redis_client],
+        id="event_journal_retention_daily",
         max_instances=1,
         coalesce=True,
         replace_existing=True,

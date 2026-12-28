@@ -1079,11 +1079,11 @@ async def queue_crud_proposal(
         if hasattr(db, "begin_nested"):
             async with db.begin_nested():
                 settings_row = (
-                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings, scope)))
                 ).scalar_one_or_none()
         else:
             settings_row = (
-                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings, scope)))
             ).scalar_one_or_none()
     working = resolve_draft_datetimes(
         norm_entity, working, tz_name=resolve_settings_timezone(settings_row)
@@ -1175,11 +1175,11 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if hasattr(db, "begin_nested"):
             async with db.begin_nested():
                 settings_row = (
-                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings, scope)))
                 ).scalar_one_or_none()
         else:
             settings_row = (
-                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings, scope)))
             ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
 

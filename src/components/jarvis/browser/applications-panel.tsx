@@ -76,6 +76,11 @@ export default function ApplicationsPanel({
                         {job.location || "Remote / Flexible"}
                         {job.workMode ? ` · ${job.workMode}` : ""} ·{" "}
                         {job.source}
+                        {job.salaryRange ? ` · ${job.salaryRange}` : ""}
+                        {job.postingDate
+                          ? ` · Posted ${job.postingDate.slice(0, 10)}`
+                          : " · Posting date unavailable"}
+                        {job.possiblyStale ? " · Possibly stale (>45d)" : ""}
                         {job.followUpAt
                           ? ` · Follow-up: ${formatIstDateTime(job.followUpAt) ?? job.followUpAt}`
                           : ""}

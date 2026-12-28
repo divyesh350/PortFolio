@@ -39,3 +39,20 @@ async def github_authorize(admin: SignedInAdmin):
 @router.post("/pulls")
 async def github_pulls(repo: Repo, admin: SignedInAdmin):
     return await _request(admin, repo=repo)
+
+
+@router.delete("")
+async def github_disconnect(admin: SignedInAdmin):
+    if not composio_enabled() or not os.getenv("COMPOSIO_API_KEY"):
+        return {"status": "disabled", "revoked": False}
+    from app.services.agent_runtime.adapters.github_mcp import session
+
+    scope = resolve_account_scope(admin)
+    try:
+        async with session(scope) as router_sess:
+            await router_sess.delete()
+        return {"status": "disconnected", "revoked": True}
+    except Exception:
+        raise HTTPException(
+            503, "Could not revoke the GitHub connector session. Retry or revoke in GitHub."
+        ) from None

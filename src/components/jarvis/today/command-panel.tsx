@@ -244,6 +244,7 @@ export default function CommandPanel({
           </button>
           <input
             type="text"
+            aria-label="Ask JARVIS"
             value={promptInput}
             onChange={(e) => setPromptInput(e.target.value)}
             placeholder="Click the Orb to speak, or ask JARVIS…"

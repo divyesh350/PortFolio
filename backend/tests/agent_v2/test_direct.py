@@ -32,7 +32,7 @@ async def test_conversation_retains_context_and_rejects_unexpected_action(voice)
     assert result["text"] != "Sent."
     assert model.await_args.kwargs["free_only"]
     assert model.await_args.kwargs["context_builder"](None)[0].startswith("system")
-    assert cancel.await_count == 2
+    assert cancel.await_count >= 2
 
 
 @pytest.mark.asyncio

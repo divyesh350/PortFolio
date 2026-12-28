@@ -30,6 +30,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from pydantic import ValidationError
+
+from app.core.config import get_settings
 from app.services.agent_runtime.broker import (
     BrokerContext,
     ReceiptStore,
@@ -41,7 +44,9 @@ from app.services.agent_runtime.contracts import (
     EvidenceRef,
     RunState,
     TaskSpec,
+    ToolErrorCode,
     ToolInvocation,
+    ToolResult,
     TurnRequest,
     WritePolicy,
 )
@@ -96,12 +101,18 @@ async def run_agent_turn(
     active_tasks: list[dict[str, Any]] | None = None,
     timezone_name: str = "Asia/Kolkata",
     checkpointer: Any | None = None,
-    max_steps: int = 32,
-    max_tool_calls: int = 24,
+    max_steps: int | None = None,
+    max_tool_calls: int | None = None,
+    check_cancel: Callable[[], Awaitable[None]] | None = None,
     db: Any = None,
     redis: Any = None,
 ) -> RuntimeResult:
     """Execute one JARVIS 2.0 LangGraph turn with injected dependencies."""
+    cfg = get_settings()
+    eff_max_steps = int(max_steps if max_steps is not None else cfg.jarvis_agent_max_steps)
+    eff_max_tools = int(
+        max_tool_calls if max_tool_calls is not None else cfg.jarvis_agent_max_tool_calls
+    )
     policy = resolve_effective_policy(
         server_default=server_default_policy or WritePolicy(),
         user_text=request.text,
@@ -117,6 +128,8 @@ async def run_agent_turn(
     timings: dict[str, float] = {"context_ms": 0.0, "model_ms": 0.0, "tool_ms": 0.0}
 
     async def context_node(state: AgentState) -> dict[str, Any]:
+        if check_cancel is not None:
+            await check_cancel()
         started = time.monotonic()
         ctx = assemble_v2_context(
             timezone_name=timezone_name,
@@ -140,11 +153,16 @@ async def run_agent_turn(
         }
 
     async def model_node(state: AgentState) -> dict[str, Any]:
+        if check_cancel is not None:
+            await check_cancel()
         started = time.monotonic()
         if state.get("error_code") == "BUDGET_EXCEEDED":
             return {"outcome": "final"}
         decision = await model_fn(state)
-        if decision.get("outcome") in {"tool", "delegate"} and state["step_count"] + 1 >= max_steps:
+        if (
+            decision.get("outcome") in {"tool", "delegate"}
+            and state["step_count"] + 1 >= eff_max_steps
+        ):
             return {
                 "outcome": "final",
                 "status": "partial",
@@ -158,10 +176,12 @@ async def run_agent_turn(
         }
 
     async def tools_node(state: AgentState) -> dict[str, Any]:
+        if check_cancel is not None:
+            await check_cancel()
         started = time.monotonic()
         pending = list(state.get("pending_calls") or [])
         used = int(state.get("tool_call_count") or 0)
-        remaining_budget = max(0, max_tool_calls - used)
+        remaining_budget = max(0, eff_max_tools - used)
         batch = pending[:remaining_budget]
         if not batch:
             return {
@@ -182,15 +202,38 @@ async def run_agent_turn(
         # Only run independent read-only calls concurrently.
         read_invocations: list[ToolInvocation] = []
         seq_invocations: list[ToolInvocation] = []
-        for raw_call in batch:
-            inv = ToolInvocation.model_validate(raw_call)
+        validation_errors: list[ToolResult] = []
+        for idx, raw_call in enumerate(batch):
+            try:
+                inv = ToolInvocation.model_validate(raw_call)
+            except ValidationError as exc:
+                raw_name = (
+                    str(raw_call.get("name") or "unknown")
+                    if isinstance(raw_call, dict)
+                    else "unknown"
+                )
+                raw_id = (
+                    str(raw_call.get("call_id") or f"invalid-{idx}")
+                    if isinstance(raw_call, dict)
+                    else f"invalid-{idx}"
+                )
+                validation_errors.append(
+                    ToolResult(
+                        call_id=raw_id,
+                        tool=raw_name,
+                        status="error",
+                        error_code=ToolErrorCode.INVALID_ARGUMENT,
+                        user_message=f"Malformed tool call ({exc.error_count()} error(s)).",
+                    )
+                )
+                continue
             tdef = registry.get(inv.name)
             if tdef is not None and tdef.risk == "read":
                 read_invocations.append(inv)
             else:
                 seq_invocations.append(inv)
 
-        executed = []
+        executed: list[ToolResult] = list(validation_errors)
         if read_invocations and db is not None:
             # A SQLAlchemy AsyncSession cannot run concurrent statements.
             seq_invocations = read_invocations + seq_invocations
@@ -201,6 +244,8 @@ async def run_agent_turn(
                 )
             )
         for inv in seq_invocations:
+            if check_cancel is not None:
+                await check_cancel()
             executed.append(await invoke_tool(broker_ctx, inv, registry, receipts))
 
         new_results = list(state.get("results") or [])
@@ -216,15 +261,21 @@ async def run_agent_turn(
                     providers.add(ev.provider)
 
         timings["tool_ms"] += (time.monotonic() - started) * 1000.0
+        warnings = list(state.get("warnings") or [])
+        if len(pending) > len(batch):
+            warnings.append("TOOL_CALL_BUDGET_TRUNCATED")
         return {
             "pending_calls": [],
             "results": new_results,
             "evidence_by_id": ev_map,
             "executed_providers": sorted(providers),
             "tool_call_count": used + len(batch),
+            "warnings": warnings,
         }
 
     async def delegate_node(state: AgentState) -> dict[str, Any]:
+        if check_cancel is not None:
+            await check_cancel()
         if not side_effect_allowed(policy, "background") or delegate_fn is None:
             return {
                 "pending_delegations": [],
@@ -241,6 +292,8 @@ async def run_agent_turn(
         return {"status": RunState.WAITING_INPUT.value}
 
     async def finalize_node(state: AgentState) -> dict[str, Any]:
+        if check_cancel is not None:
+            await check_cancel()
         ev_refs = {
             k: EvidenceRef.model_validate(v) for k, v in (state.get("evidence_by_id") or {}).items()
         }
@@ -282,11 +335,11 @@ async def run_agent_turn(
         "user_text": request.text,
         "temporary": request.temporary,
         "policy": policy.model_dump(mode="json"),
-        "max_steps": max_steps,
-        "max_tool_calls": max_tool_calls,
+        "max_steps": eff_max_steps,
+        "max_tool_calls": eff_max_tools,
     }
     config = {
-        "recursion_limit": 2 * max_steps + 6,
+        "recursion_limit": 2 * eff_max_steps + 6,
         "configurable": {"thread_id": scoped_thread_id(tenant_id, owner_id, run_id)},
     }
     final_state = await compiled.ainvoke(initial_state, config=config)

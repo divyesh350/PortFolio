@@ -33,7 +33,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from redis.asyncio import Redis
-from sqlalchemy import asc, desc, select, update
+from sqlalchemy import asc, desc, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import AccountScope, scope_redis_key
@@ -221,9 +222,6 @@ async def create_task_transactionally(
         createdAt=now,
         updatedAt=now,
     )
-    db.add(task)
-    await db.flush()
-
     outbox = JarvisOutboxEvent(
         id=new_id(),
         tenantId=scope.tenant_id,
@@ -236,7 +234,30 @@ async def create_task_transactionally(
         status="pending",
         availableAt=now,
     )
-    db.add(outbox)
+    try:
+        if hasattr(db, "begin_nested"):
+            async with db.begin_nested():
+                db.add(task)
+                await db.flush()
+                db.add(outbox)
+                await db.flush()
+        else:
+            db.add(task)
+            await db.flush()
+            db.add(outbox)
+    except IntegrityError:
+        existing_after = (
+            await db.execute(
+                select(DurableTaskRun).where(
+                    DurableTaskRun.tenantId == scope.tenant_id,
+                    DurableTaskRun.ownerId == scope.owner_id,
+                    DurableTaskRun.idempotencyKey == key,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_after is not None:
+            return existing_after
+        raise
     await emit_journal_event(
         db,
         redis_client,
@@ -259,7 +280,7 @@ async def claim_task(
     scope: AccountScope,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> DurableTaskRun | None:
-    """Atomically claim a queued or expired-lease task via compare-and-set."""
+    """Atomically claim a queued or expired-lease specialist task via compare-and-set."""
     now = datetime.now(UTC)
     expires = now + timedelta(seconds=max(15, lease_seconds))
     stmt = (
@@ -268,11 +289,14 @@ async def claim_task(
             DurableTaskRun.id == task_id,
             DurableTaskRun.tenantId == scope.tenant_id,
             DurableTaskRun.ownerId == scope.owner_id,
-            DurableTaskRun.kind == "specialist.research",
+            DurableTaskRun.kind.like("specialist.%"),
             DurableTaskRun.attempt < DurableTaskRun.maxAttempts,
             DurableTaskRun.status.in_(("queued", "running")),
             DurableTaskRun.cancelRequestedAt.is_(None),
-            (DurableTaskRun.leaseExpiresAt.is_(None) | (DurableTaskRun.leaseExpiresAt < now)),
+            (
+                DurableTaskRun.leaseExpiresAt.is_(None)
+                | (DurableTaskRun.leaseExpiresAt < func.now())
+            ),
         )
         .values(
             status="running",
@@ -296,25 +320,63 @@ async def heartbeat_task(
     task_id: str,
     lease_owner: str,
     scope: AccountScope,
+    fence_token: int | None = None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> bool:
-    """Extend an active worker lease while honoring ownership fencing."""
+    """Extend an active worker lease while honoring ownership and fenceToken fencing."""
     now = datetime.now(UTC)
+    clauses = [
+        DurableTaskRun.id == task_id,
+        DurableTaskRun.tenantId == scope.tenant_id,
+        DurableTaskRun.ownerId == scope.owner_id,
+        DurableTaskRun.kind.like("specialist.%"),
+        DurableTaskRun.status == "running",
+        DurableTaskRun.leaseOwner == lease_owner,
+        DurableTaskRun.leaseExpiresAt > func.now(),
+        DurableTaskRun.cancelRequestedAt.is_(None),
+    ]
+    if fence_token is not None:
+        clauses.append(DurableTaskRun.fenceToken == fence_token)
     res = await db.execute(
         update(DurableTaskRun)
-        .where(
-            DurableTaskRun.id == task_id,
-            DurableTaskRun.tenantId == scope.tenant_id,
-            DurableTaskRun.ownerId == scope.owner_id,
-            DurableTaskRun.kind == "specialist.research",
-            DurableTaskRun.status == "running",
-            DurableTaskRun.leaseOwner == lease_owner,
-            DurableTaskRun.leaseExpiresAt > now,
-            DurableTaskRun.cancelRequestedAt.is_(None),
-        )
+        .where(*clauses)
         .values(
             heartbeatAt=now,
             leaseExpiresAt=now + timedelta(seconds=max(15, lease_seconds)),
+            updatedAt=now,
+        )
+    )
+    return (res.rowcount or 0) > 0
+
+
+async def release_lease_on_shutdown(
+    db: AsyncSession,
+    *,
+    task_id: str,
+    lease_owner: str,
+    fence_token: int | None,
+    scope: AccountScope,
+) -> bool:
+    """Atomically release a lease back to queued on graceful worker SIGTERM."""
+    now = datetime.now(UTC)
+    clauses = [
+        DurableTaskRun.id == task_id,
+        DurableTaskRun.tenantId == scope.tenant_id,
+        DurableTaskRun.ownerId == scope.owner_id,
+        DurableTaskRun.status == "running",
+        DurableTaskRun.leaseOwner == lease_owner,
+        DurableTaskRun.cancelRequestedAt.is_(None),
+    ]
+    if fence_token is not None:
+        clauses.append(DurableTaskRun.fenceToken == fence_token)
+    res = await db.execute(
+        update(DurableTaskRun)
+        .where(*clauses)
+        .values(
+            status="queued",
+            phase="retry_scheduled",
+            leaseOwner=None,
+            leaseExpiresAt=None,
             updatedAt=now,
         )
     )
@@ -368,6 +430,24 @@ async def cancel_task(
         conversation_id=task.conversationId,
         data={"state": "cancelled", "title": task.title},
     )
+    # Cascade cooperatively to active child tasks spawned under this run.
+    children = (
+        (
+            await db.execute(
+                select(DurableTaskRun).where(
+                    DurableTaskRun.parentRunId == task.id,
+                    DurableTaskRun.tenantId == scope.tenant_id,
+                    DurableTaskRun.ownerId == scope.owner_id,
+                    DurableTaskRun.status.in_(("queued", "running")),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for child in children:
+        if child.id != task.id:
+            await cancel_task(db, redis_client, scope=scope, task_id=child.id)
     return task
 
 

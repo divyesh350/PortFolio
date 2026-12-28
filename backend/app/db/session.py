@@ -245,6 +245,17 @@ async def apply_rls_scope(
     )
 
 
+async def commit_and_rescope(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    owner_id: str,
+) -> None:
+    """Commit the current transaction and immediately re-bind owner+tenant RLS scope."""
+    await session.commit()
+    await apply_rls_scope(session, tenant_id=tenant_id, owner_id=owner_id)
+
+
 async def get_db_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency yielding an AsyncSession with PostgreSQL owner+tenant RLS context."""
     from fastapi import HTTPException

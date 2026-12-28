@@ -726,15 +726,11 @@ async def execute_local_browser_session(
                     "--autoplay-policy=no-user-gesture-required",
                     "--disable-background-timer-throttling",
                     "--disable-renderer-backgrounding",
-                    "--disable-blink-features=AutomationControlled",
                 ],
             )
             context = await browser.new_context(
                 accept_downloads=True,
                 viewport={"width": 1280, "height": 720},
-            )
-            await context.add_init_script(
-                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
             )
             await context.route("**/*", ssrf_route_guard)
             cookies = await load_vault_cookies_for_site(db, session_row.site)

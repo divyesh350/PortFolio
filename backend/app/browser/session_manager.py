@@ -83,13 +83,26 @@ def validate_safe_target_url(raw_url: str) -> str:
     if not cleaned.startswith(("http://", "https://")):
         cleaned = f"https://{cleaned}"
     parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or any(ord(ch) < 32 for ch in cleaned)
+    ):
         raise ValueError(f"Invalid URL scheme or host: {raw_url}")
     return cleaned
 
 
+def _ip_is_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
+
+
 async def is_blocked_host_or_ip(hostname: str) -> bool:
-    """Async DNS + IP check blocking localhost, RFC1918, link-local, and Docker internal hosts."""
+    """Async DNS + IP check blocking localhost, RFC1918, link-local, mapped IPv4, and Docker hosts."""
     host = (hostname or "").strip().lower()
     if (
         not host
@@ -98,10 +111,7 @@ async def is_blocked_host_or_ip(hostname: str) -> bool:
     ):
         return True
     try:
-        ip = ipaddress.ip_address(host)
-        return (
-            ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
-        )
+        return _ip_is_blocked(ipaddress.ip_address(host))
     except ValueError:
         pass
 
@@ -110,8 +120,7 @@ async def is_blocked_host_or_ip(hostname: str) -> bool:
         for info in infos:
             addr_str = info[4][0]
             with contextlib.suppress(ValueError):
-                ip = ipaddress.ip_address(addr_str)
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                if _ip_is_blocked(ipaddress.ip_address(addr_str)):
                     return True
     except OSError:
         # Fail closed on DNS resolution failure so SSRF checks cannot be bypassed.
@@ -193,7 +202,13 @@ def review_payload(session_row: BrowserSession) -> dict[str, Any]:
 
 
 async def decide_submission(
-    db: AsyncSession, redis_client: Redis | None, proposal_id: str, action: str
+    db: AsyncSession,
+    redis_client: Redis | None,
+    proposal_id: str,
+    action: str,
+    *,
+    scope: Any | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     """Serialize approval and cancellation before publishing a single review decision."""
     from fastapi import HTTPException
@@ -206,11 +221,18 @@ async def decide_submission(
         or action not in ("approve", "reject")
     ):
         raise HTTPException(409, "Review already resolved or unavailable.")
+    from app.core.utils import AccountScope
+
+    prop_tid = str(prop.tenantId or "default")
+    prop_oid = str(prop.ownerId or "default")
+    eff_scope = scope or AccountScope(tenant_id=prop_tid, owner_id=prop_oid)
+    if prop_tid != eff_scope.tenant_id or prop_oid != eff_scope.owner_id:
+        raise HTTPException(404, "Review not found.")
     sid = prop.payload.get("sessionId")
     session = (
         await db.execute(
             select(BrowserSession)
-            .where(*owned(BrowserSession))
+            .where(*owned(BrowserSession, eff_scope))
             .where(BrowserSession.id == sid)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -235,12 +257,26 @@ async def decide_submission(
     prop.resolvedAt = now
     if active:
         session.stage = "dispatching" if action == "approve" else "cancelled"
-    await db.commit()
-    if active and redis_client is not None:
-        command = {
+    command = (
+        {
             "action": "approve_submit" if action == "approve" else "stop",
             "proposalId": proposal_id,
         }
+        if active
+        else None
+    )
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
+        return {
+            "success": True,
+            "proposalId": proposal_id,
+            "status": prop.status,
+            "execution": {"action": action, "submitted": False},
+            "_pendingCommand": {"sessionId": sid, "command": command} if command else None,
+        }
+    if command is not None and redis_client is not None:
         try:
             listeners = await redis_client.publish(browser_ctrl_channel(sid), json.dumps(command))
         except (RedisError, OSError):

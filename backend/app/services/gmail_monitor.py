@@ -75,11 +75,11 @@ def credential_query(scope: AccountScope | None = None):
     )
 
 
-def inbox_query():
+def inbox_query(scope: AccountScope | None = None):
     return select(GmailTriageItem).where(
-        *owned(GmailTriageItem),
+        *owned(GmailTriageItem, scope),
         GmailTriageItem.googleCredentialId.in_(
-            credential_query().with_only_columns(GoogleOAuthCredential.id)
+            credential_query(scope).with_only_columns(GoogleOAuthCredential.id)
         ),
     )
 
@@ -385,7 +385,8 @@ async def sync_and_triage_gmail(
                 db.add(item)
                 if item.requiresAttention:
                     flagged_items.append(item)
-                    dedupe = f"gmail:{item.gmailMessageId}"
+                    group_id = getattr(item, "threadId", None) or item.gmailMessageId
+                    dedupe = f"gmail:thread:{group_id}"
                     existing_notif = (
                         await db.execute(
                             select(JarvisNotification).where(
@@ -415,16 +416,26 @@ async def sync_and_triage_gmail(
         cred.lastGmailSyncAt = datetime.now(UTC)
         await db.commit()
 
-        # Optional Telegram alert for urgent emails
+        # Optional Telegram alert for urgent emails (respects quiet hours)
         if flagged_items:
             from app.api.telegram import _send_telegram_message
             from app.core.utils import get_jarvis_settings
+            from app.services.datetime_parser import is_within_quiet_hours
 
             prefs = await get_jarvis_settings(db)
-            if prefs and prefs.proactiveTelegramEnabled:
+            quiet = (
+                is_within_quiet_hours(
+                    getattr(prefs, "quietHoursStart", "22:00"),
+                    getattr(prefs, "quietHoursEnd", "08:00"),
+                    tz_name=getattr(prefs, "primaryTimezone", "Asia/Kolkata") or "Asia/Kolkata",
+                )
+                if prefs and getattr(prefs, "quietHoursEnabled", False)
+                else False
+            )
+            if prefs and prefs.proactiveTelegramEnabled and not quiet:
                 await _send_telegram_message(
                     db,
-                    f"Gmail: {len(flagged_items)} new messages need attention. Review them in JARVIS.",
+                    f"Gmail: {len(flagged_items)} new thread(s) need attention. Review them in JARVIS.",
                 )
 
         attention_rows = (
@@ -551,6 +562,19 @@ async def execute_gmail_send_proposal(db: AsyncSession, proposal: JarvisProposal
     message = EmailMessage(policy=SMTP)
     try:
         message["To"] = Address(addr_spec=recipient)
+        for header_name, key in (("Cc", "cc"), ("Bcc", "bcc")):
+            raw_val = p.get(key)
+            if not raw_val:
+                continue
+            addrs = (
+                [a.strip() for a in raw_val.split(",") if a.strip()]
+                if isinstance(raw_val, str)
+                else [str(a).strip() for a in raw_val if str(a).strip()]
+                if isinstance(raw_val, list)
+                else []
+            )
+            if addrs:
+                message[header_name] = ", ".join(str(Address(addr_spec=a)) for a in addrs)
         message["Subject"] = subject
         message["Message-ID"] = f"<approval-{proposal.id}@jarvis.invalid>"
         message.set_content(body)
@@ -614,6 +638,18 @@ _RECEIPT = re.compile(
     r"\b(payment (received|successful|confirmation)|receipt|order confirmed|transaction (successful|alert)|debited|credited|invoice paid)\b",
     re.I,
 )
+_CI_OR_PROMO = re.compile(
+    r"\b(run failed:|workflow run|dependabot|release notes|unsubscribe|newsletter|promotional|digest)\b",
+    re.I,
+)
+_SECURITY_ALERT = re.compile(
+    r"\b(security alert|new sign-in|password changed|2-step|unauthori[sz]ed|suspicious activity|account suspended)\b",
+    re.I,
+)
+_CAREER_CONFIRM = re.compile(
+    r"\b(application (received|submitted|confirmation)|interview (invite|invitation|scheduled)|recruiter|offer letter|shortlisted)\b",
+    re.I,
+)
 _PROBLEM = re.compile(
     r"\b(failed|declined|overdue|due (today|tomorrow|on)|action required|suspended|unauthori[sz]ed|suspicious)\b",
     re.I,
@@ -625,7 +661,14 @@ def triage(mail: dict[str, Any], prediction: dict[str, Any] | None) -> dict[str,
     result = dict(prediction or {})
     urgency = str(result.get("urgency", ""))
     if urgency not in ("urgent_action", "needs_reply", "fyi", "noise"):
-        urgency = "needs_reply" if _PROBLEM.search(text) else "fyi"
+        if _SECURITY_ALERT.search(text):
+            urgency = "urgent_action"
+        elif _CAREER_CONFIRM.search(text):
+            urgency = "needs_reply"
+        elif _CI_OR_PROMO.search(text) and not _PROBLEM.search(text):
+            urgency = "noise"
+        else:
+            urgency = "needs_reply" if _PROBLEM.search(text) else "fyi"
     if _RECEIPT.search(text) and not _PROBLEM.search(text):
         urgency = "fyi"
     elif urgency == "urgent_action":

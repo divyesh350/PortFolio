@@ -20,11 +20,14 @@ async def direct_turn(
     text,
     generate,
     check_cancel,
+    client_turn_id=None,
     **options,
 ):
+    from app.services.approvals.task_review_graph import get_checkpointer
+
     request = TurnRequest(
         conversation_id=session_id or run_id,
-        client_turn_id=uuid5(NAMESPACE_URL, run_id),
+        client_turn_id=client_turn_id or uuid5(NAMESPACE_URL, run_id),
         channel="voice" if voice else "chat",
         text=text,
         temporary=temporary,
@@ -77,6 +80,8 @@ async def direct_turn(
         receipts=InMemoryReceiptStore(),
         model_fn=decide,
         thread=options.get("history"),
+        checkpointer=None if temporary else get_checkpointer(),
+        check_cancel=check_cancel,
         db=db,
         redis=redis,
         max_steps=2,
@@ -89,4 +94,7 @@ async def direct_turn(
         "model": metadata.get("model") or "v2-unavailable",
         "runtime": "v2",
         "runtimeState": result.state.value,
+        "errorCode": result.error_code,
+        "warnings": result.warnings,
+        "providerUnavailable": result.error_code == "NO_RESPONSE",
     }

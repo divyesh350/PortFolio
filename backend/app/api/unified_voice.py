@@ -280,6 +280,7 @@ async def realtime_tts_ws(
         provider: str | None = None,
         voice_service: VoiceService | None = None,
         emit_flush: bool = True,
+        turn_id: str | None = None,
     ) -> None:
         tts_req = TTSRequest(
             text=text,
@@ -303,20 +304,29 @@ async def realtime_tts_ws(
                     provider_name,
                     int((time.monotonic() - started) * 1000),
                 )
-                await websocket.send_json(
-                    {"type": "meta", "provider": provider_name, "fallbackCount": fb_count}
-                )
-                sent_meta = True
-            await websocket.send_json(
-                {
-                    "type": "audio",
+                meta_frame: dict[str, Any] = {
+                    "type": "meta",
                     "provider": provider_name,
                     "fallbackCount": fb_count,
-                    "chunkBase64": base64.b64encode(chunk).decode("ascii"),
                 }
-            )
+                if turn_id:
+                    meta_frame["turnId"] = turn_id
+                await websocket.send_json(meta_frame)
+                sent_meta = True
+            audio_frame: dict[str, Any] = {
+                "type": "audio",
+                "provider": provider_name,
+                "fallbackCount": fb_count,
+                "chunkBase64": base64.b64encode(chunk).decode("ascii"),
+            }
+            if turn_id:
+                audio_frame["turnId"] = turn_id
+            await websocket.send_json(audio_frame)
         if emit_flush and not cancel_event.is_set():
-            await websocket.send_json({"type": "flush"})
+            flush_frame: dict[str, Any] = {"type": "flush"}
+            if turn_id:
+                flush_frame["turnId"] = turn_id
+            await websocket.send_json(flush_frame)
 
     async def _run_live_turn(msg: dict[str, Any], msg_type: str) -> None:
         last_reply = ""
@@ -349,6 +359,7 @@ async def realtime_tts_ws(
                                         voice_id=msg.get("voiceId"),
                                         model=msg.get("model"),
                                         provider=msg.get("provider"),
+                                        turn_id=turn_id,
                                     )
                             return
 
@@ -446,6 +457,7 @@ async def realtime_tts_ws(
                                 provider=msg.get("provider"),
                                 voice_service=VoiceService(voice_db, redis_client),
                                 emit_flush=False,
+                                turn_id=turn_id,
                             )
 
                 speech_task = asyncio.create_task(_speak())
@@ -535,6 +547,7 @@ async def realtime_tts_ws(
                 voice_id=msg.get("voiceId"),
                 model=msg.get("model"),
                 provider=msg.get("provider"),
+                turn_id=str(msg.get("turnId") or "") or None,
             )
         except asyncio.CancelledError:
             raise
@@ -824,7 +837,9 @@ async def update_voice_fallback_config(
         if isinstance(settings_row.modelPreferences, dict)
         else {}
     )
-    merged = merge_voice_fallback_config(payload)
+    current_voice = existing.get("voice") if isinstance(existing.get("voice"), dict) else {}
+    merged_input = {**current_voice, **payload}
+    merged = merge_voice_fallback_config(merged_input)
     existing["voice"] = merged
     settings_row.modelPreferences = existing
     await db.commit()

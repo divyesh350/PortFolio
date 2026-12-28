@@ -110,19 +110,48 @@ async def pairing_code(redis: Any, user: Any) -> dict[str, Any]:
     return {"code": code, "expiresIn": 120}
 
 
+async def _cleanup_device(redis: Any, key: str, digest: str) -> None:
+    if not digest:
+        return
+    prefix = f"{key}:{digest}"
+    await redis.delete(
+        "desktop-token:" + digest, prefix + ":task", prefix + ":online", prefix + ":last"
+    )
+
+
+async def chrome_status(redis: Any, user: Any) -> dict[str, Any]:
+    if redis is None:
+        return {"connected": False, "online": False, "reason": "redis_unavailable"}
+    key = _key(user)
+    digest = await _read(redis, key)
+    if not digest:
+        return {"connected": False, "online": False, "last": None}
+    prefix = f"{key}:{digest}"
+    online = bool(await _read(redis, prefix + ":online"))
+    last = await _read(redis, prefix + ":last")
+    return {"connected": True, "online": online, "last": last or None}
+
+
 async def revoke(redis: Any, user: Any) -> dict[str, bool]:
     if redis is None:
         raise HTTPException(503, "Personal Chrome needs Redis.")
     key = _key(user)
+    active_digest = await _read(redis, key)
+    await _cleanup_device(redis, key, active_digest)
     await redis.delete(key, key + ":code")
     return {"connected": False}
 
 
 async def browser_agent(socket: WebSocket):
     """The extension can only receive typed availability signals. Handoffs still require a signed-in tab."""
+    import os
+
     origin = socket.headers.get("origin", "")
     redis = getattr(socket.app.state, "redis", None)
-    if not re.fullmatch(r"chrome-extension://[a-p]{32}", origin) or redis is None:
+    allow_env = os.getenv("JARVIS_CHROME_EXTENSION_IDS", "").strip()
+    allowed_ids = {i.strip() for i in allow_env.split(",") if i.strip()}
+    ext_match = re.fullmatch(r"chrome-extension://([a-p]{32})", origin)
+    if not ext_match or (allowed_ids and ext_match.group(1) not in allowed_ids) or redis is None:
         await socket.close(code=1008)
         return
     await socket.accept()
@@ -166,6 +195,9 @@ async def desktop_request(redis: Any, user: Any, payload: DesktopRequest) -> dic
             or not secrets.compare_digest(_digest(payload.code), expected)
         ):
             raise HTTPException(403, "Generate a new pairing code.")
+        prev_digest = await _read(redis, key)
+        if prev_digest:
+            await _cleanup_device(redis, key, prev_digest)
         device = secrets.token_hex(32)
         digest = _digest(device)
         await redis.set("desktop-token:" + digest, key, ex=8 * 3600)
@@ -185,7 +217,7 @@ async def desktop_request(redis: Any, user: Any, payload: DesktopRequest) -> dic
             key,
             digest,
         )
-        await redis.delete(prefix + ":task", prefix + ":online")
+        await _cleanup_device(redis, key, digest)
         return {"connected": False}
     if payload.action == "poll":
         await redis.set(prefix + ":online", "1", ex=100)

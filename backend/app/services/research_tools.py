@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote_plus, urljoin, urlparse
 from xml.etree import ElementTree as ET
@@ -345,7 +346,7 @@ async def search_news(
                     "title": it.get("title", "News"),
                     "url": it.get("url", ""),
                     "snippet": it.get("snippet", ""),
-                    "publishedAt": "",
+                    "publishedAt": it.get("publishedAt") or it.get("date") or "",
                     "source": urlparse(str(it.get("url") or "")).netloc,
                 }
                 for it in fc_news["results"][:limit]
@@ -632,22 +633,43 @@ async def find_businesses_without_website(
                         continue
                     if not _is_valid_business_place(place):
                         continue
+                    addr = place.get("formattedAddress") or ""
+                    loc_tokens = [
+                        tok.lower()
+                        for tok in re.split(r"[\s,]+", location.strip())
+                        if len(tok) >= 3
+                    ]
+                    location_match = (
+                        any(tok in addr.lower() for tok in loc_tokens)
+                        if (loc_tokens and addr)
+                        else True
+                    )
                     seen.add(place.get("id"))
+                    website_uri = place.get("websiteUri") or None
+                    site_status = classify_listing(website_uri)
                     item = {
                         "name": (place.get("displayName") or {}).get("text") or "Unknown",
                         "category": (place.get("primaryTypeDisplayName") or {}).get("text")
                         or niche,
-                        "address": place.get("formattedAddress") or "",
+                        "address": addr,
                         "phone": place.get("nationalPhoneNumber") or "",
                         "rating": place.get("rating"),
                         "reviews": place.get("userRatingCount"),
                         "mapsUrl": place.get("googleMapsUri") or "",
-                        "websiteUri": place.get("websiteUri") or None,
+                        "websiteUri": website_uri,
+                        "locationMatch": location_match,
+                        "observed_at": datetime.now(UTC).isoformat(),
                     }
-                    item["websiteStatus"] = classify_listing(item["websiteUri"])
+                    item["websiteStatus"] = site_status
                     item["websiteVerificationStatus"] = (
-                        "not_listed" if not item["websiteUri"] else item["websiteStatus"]
+                        "confirmed_site"
+                        if site_status == "website_listed"
+                        else "not_listed"
+                        if not website_uri
+                        else "unverified"
                     )
+                    if not location_match:
+                        continue
                     if item["websiteStatus"] != "website_listed":
                         leads_without_site.append(item)
                     else:
