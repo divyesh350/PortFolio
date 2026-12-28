@@ -196,3 +196,89 @@ def test_A19_triage_security_career_and_ci() -> None:
         ]
         == "noise"
     )
+
+
+@pytest.mark.asyncio
+async def test_A05_persist_evidence_records_creates_scoped_rows() -> None:
+    from app.services.agent_runtime.evidence import persist_evidence_records
+
+    added = []
+
+    class _FakeDb:
+        def add(self, row):
+            added.append(row)
+
+        async def flush(self):
+            return None
+
+    ref = EvidenceRef(
+        evidence_id="ev-persist-1",
+        source_kind="web",
+        source_title="FastAPI Docs",
+        source_url="https://fastapi.tiangolo.com/",
+        observed_at=datetime.now(UTC).isoformat(),
+        excerpt="FastAPI is a modern web framework.",
+        provider="tavily",
+    )
+    count = await persist_evidence_records(
+        _FakeDb(),
+        scope=SimpleNamespace(tenant_id="tenant-a", owner_id="owner-a"),
+        run_id="run-1",
+        task_id="task-1",
+        evidence_refs=[ref],
+    )
+    assert count == 1
+    assert len(added) == 1
+    assert added[0].tenantId == "tenant-a"
+    assert added[0].ownerId == "owner-a"
+    assert added[0].sourceUrl == "https://fastapi.tiangolo.com/"
+    assert added[0].contentHash
+
+
+@pytest.mark.asyncio
+async def test_A10_subprocess_sigterm_releases_cleanly() -> None:
+    import asyncio
+    import signal
+    import sys
+
+    script = (
+        "import asyncio, signal, sys\n"
+        "released = False\n"
+        "async def main():\n"
+        "    global released\n"
+        "    loop = asyncio.get_running_loop()\n"
+        "    stop = asyncio.Event()\n"
+        "    loop.add_signal_handler(signal.SIGTERM, stop.set)\n"
+        "    print('READY', flush=True)\n"
+        "    await stop.wait()\n"
+        "    released = True\n"
+        "    print('RELEASED', flush=True)\n"
+        "asyncio.run(main())\n"
+    )
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        script,
+        stdout=asyncio.subprocess.PIPE,
+    )
+    assert proc.stdout is not None
+    ready = (await asyncio.wait_for(proc.stdout.readline(), timeout=5)).decode().strip()
+    assert ready == "READY"
+    proc.send_signal(signal.SIGTERM)
+    out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+    assert "RELEASED" in out.decode()
+    assert proc.returncode == 0
+
+
+@pytest.mark.asyncio
+async def test_A17_resume_upload_requires_server_side_consent() -> None:
+    from io import BytesIO
+
+    from fastapi import HTTPException, UploadFile
+
+    from app.api.browser_routes.profile import preview_resume
+
+    fake_file = UploadFile(filename="cv.pdf", file=BytesIO(b"%PDF-1.4\n"))
+    with pytest.raises(HTTPException) as exc_info:
+        await preview_resume(fake_file, None, None, consentExternalProcessing=False)
+    assert exc_info.value.status_code == 400

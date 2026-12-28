@@ -52,6 +52,7 @@ from app.browser.session_manager import (
     claim_submission,
     emit_screenshot_frame,
     ensure_submit_proposal,
+    is_blocked_host_or_ip,
     publish_screencast_frame,
     release_browser_lock,
     save_session_proof_and_obsidian,
@@ -249,6 +250,9 @@ async def _resolve_remote_cdp_endpoint(db: AsyncSession, provider: str) -> tuple
             ext_id = str(data.get("id") or "") or None
             if not cdp_url:
                 raise RuntimeError("Anchor session response did not include cdp_url.")
+            parsed_cdp = urlparse(cdp_url)
+            if not parsed_cdp.hostname or await is_blocked_host_or_ip(parsed_cdp.hostname):
+                raise RuntimeError("Remote CDP endpoint failed SSRF validation.")
             return cdp_url, ext_id
 
     if provider == "kernel":
@@ -267,6 +271,9 @@ async def _resolve_remote_cdp_endpoint(db: AsyncSession, provider: str) -> tuple
             ext_id = str(data.get("session_id") or data.get("id") or "") or None
             if not cdp_url:
                 raise RuntimeError("Kernel browser response did not include cdp_ws_url.")
+            parsed_cdp = urlparse(cdp_url)
+            if not parsed_cdp.hostname or await is_blocked_host_or_ip(parsed_cdp.hostname):
+                raise RuntimeError("Remote CDP endpoint failed SSRF validation.")
             return cdp_url, ext_id
 
     raise RuntimeError(f"Unsupported remote browser provider '{provider}'.")
@@ -447,14 +454,21 @@ async def execute_browser_session(
                                     )
                             break
                         elif act == "capture_cookies":
+                            from app.browser.local_runner import cookie_belongs_to_site
+
                             idle_tracker.touch()
                             live_cookies = await context.cookies()
                             domain = urlparse(str(page.url)).hostname or session_row.site
+                            scoped_cookies = [
+                                dict(c)
+                                for c in live_cookies
+                                if cookie_belongs_to_site(dict(c), domain)
+                            ]
                             ack_res = await store_cookies_in_vault(
                                 db,
                                 site=session_row.site,
                                 domain_filter=domain,
-                                cookies=[dict(c) for c in live_cookies],
+                                cookies=scoped_cookies,
                                 provider_name=provider,
                             )
                             append_step_log(
@@ -616,6 +630,9 @@ async def execute_browser_session(
             ctrl_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await ctrl_task
+        if cdp is not None:
+            with contextlib.suppress(Exception):
+                await cdp.send("Page.stopScreencast")
         if browser is not None:
             with contextlib.suppress(Exception):
                 await browser.close()

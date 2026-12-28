@@ -6,7 +6,7 @@ import re
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import ProgrammingError
 
@@ -29,7 +29,13 @@ async def preview_resume(
     file: UploadFile,
     _: SignedInAdmin,
     db: DatabaseSession,
+    consentExternalProcessing: Annotated[bool, Form()] = False,
 ) -> dict[str, Any]:
+    if not consentExternalProcessing:
+        raise HTTPException(
+            400,
+            "Confirm external processing consent before submitting a résumé for AI review.",
+        )
     from app.services.career_resume import LIMIT, review_resume
 
     return await review_resume(db, await file.read(LIMIT + 1))

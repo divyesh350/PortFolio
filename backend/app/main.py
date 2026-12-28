@@ -163,6 +163,84 @@ async def _scheduled_event_retention_prune(redis_client: Redis | None = None) ->
         await db.commit()
 
 
+async def _scheduled_routines_tick(redis_client: Redis | None = None) -> None:
+    """Record deduplicated `RoutineOccurrence` entries for active scheduled windows."""
+    from zoneinfo import ZoneInfo
+
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.core.utils import AccountScope, account_context, get_jarvis_settings, owned
+    from app.db.models.base import new_id
+    from app.db.models.life_os import ScheduleWindow
+    from app.db.models.workflow import RoutineOccurrence
+    from app.db.session import apply_rls_scope
+    from app.services.datetime_parser import is_within_quiet_hours
+
+    now_utc = datetime.now(UTC)
+    if redis_client is not None:
+        minute_key = f"jarvis:leader:routines:{now_utc.strftime('%Y%m%d%H%M')}"
+        if not await redis_client.set(minute_key, "1", nx=True, ex=120):
+            return
+    maker = get_db_manager().get_active_session_maker()
+    for tenant, owner in await _iter_active_scopes(maker):
+        scope = AccountScope(tenant_id=tenant, owner_id=owner)
+        with account_context(tenant, owner):
+            async with maker() as db:
+                await apply_rls_scope(db, tenant_id=tenant, owner_id=owner)
+                prefs = await get_jarvis_settings(db, create_if_missing=False)
+                tz_name = (
+                    getattr(prefs, "primaryTimezone", None) or "Asia/Kolkata"
+                    if prefs is not None
+                    else "Asia/Kolkata"
+                )
+                if (
+                    prefs is not None
+                    and getattr(prefs, "quietHoursEnabled", False)
+                    and is_within_quiet_hours(
+                        getattr(prefs, "quietHoursStart", "22:00"),
+                        getattr(prefs, "quietHoursEnd", "08:00"),
+                        tz_name=tz_name,
+                    )
+                ):
+                    continue
+                local_now = now_utc.astimezone(ZoneInfo(tz_name))
+                hhmm = local_now.strftime("%H:%M")
+                day_str = local_now.strftime("%Y-%m-%d")
+                windows = (
+                    (
+                        await db.execute(
+                            select(ScheduleWindow).where(
+                                ScheduleWindow.isActive.is_(True),
+                                ScheduleWindow.startTime == hhmm,
+                                *owned(ScheduleWindow, scope),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for win in windows:
+                    occ_key = f"{tenant}:{owner}:{win.id}:{day_str}:{hhmm}"
+                    try:
+                        async with db.begin_nested():
+                            db.add(
+                                RoutineOccurrence(
+                                    id=new_id(),
+                                    tenantId=tenant,
+                                    ownerId=owner,
+                                    scheduleId=win.id,
+                                    occurrenceKey=occ_key,
+                                    scheduledForUtc=now_utc,
+                                    status="pending",
+                                )
+                            )
+                            await db.flush()
+                    except IntegrityError:
+                        continue
+                await db.commit()
+
+
 async def _scheduled_storage_guard(redis_client: Redis | None = None) -> None:
     maker = get_db_manager().get_active_session_maker()
     try:
@@ -460,6 +538,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         CronTrigger(hour=3, minute=15, timezone="Asia/Kolkata"),
         args=[redis_client],
         id="event_journal_retention_daily",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_routines_tick,
+        IntervalTrigger(minutes=1),
+        args=[redis_client],
+        id="scheduled_routines_tick",
         max_instances=1,
         coalesce=True,
         replace_existing=True,

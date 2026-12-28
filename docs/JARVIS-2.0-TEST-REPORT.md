@@ -31,6 +31,43 @@ _(Pre-existing `DeprecationWarning` from Alembic `path_separator` emitted during
 - Architectural items tracked honestly in `JARVIS-2.0-IMPLEMENTATION-TRACKER.md` (`0031` owner-level RLS on pre-`0030` tables, `gmailHistoryId` + per-tenant DEK, scheduled `RoutineOccurrence`, dedicated `src/components/jarvis/career/` extraction, full `Today` 3-col wireframe + `SummarySection`, unified SSE replacing dual stream, `orchestrator.py` remaining legacy routes).
 - Unrelated `ml/training/train_qlora.py` left untouched and unstaged; **no production deployment performed**.
 
+## A01–A32 Acceptance Traceability Matrix
+
+| ID  | Scenario                              | Automated coverage / live status                                                                                                        |
+| --- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| A01 | Memory recall + provenance            | `test_graph.py`, `test_direct.py`, `test_today_metrics.py`; live owner recall pilot pending                                             |
+| A02 | Cross-account isolation               | `test_dependable_assistant.py`, `test_wave3_runtime_devices.py`, `test_research_postgres.py`; `0031` pre-`0030` `"ownerId"` RLS pending |
+| A03 | Temporary chat / no-save              | `test_policy.py::test_A03*`, `test_native_turn.py`, `worker.py` DB flag re-check                                                        |
+| A04 | Hoodi cafés grounding                 | `test_policy.py`, `test_f01_f12_regressions.py::test_A04_A05_*`; live Places key pending                                                |
+| A05 | Places failure / evidence persistence | `test_f01_f12_regressions.py::test_A05_*` (`persist_evidence_records`, per-clause check)                                                |
+| A06 | Personalized strategy                 | `test_langchain_draft_edits.py` (unit); live eval pending                                                                               |
+| A07 | Background task + responsive lead     | `test_graph.py`, `test_research_postgres.py` (PG17 + ARQ CI)                                                                            |
+| A08 | Two concurrent tasks                  | `test_research_postgres.py` (controlled barrier race, PG17 CI)                                                                          |
+| A09 | Scoped cancel / delete-only denial    | `test_research_postgres.py`, `test_f01_f12_regressions.py::test_A09_*`                                                                  |
+| A10 | Worker crash / lease recovery         | `test_research_postgres.py` (simulated expiry), `test_f01_f12_regressions.py::test_A10_subprocess_sigterm_*`                            |
+| A11 | SSE replay & gap snapshot             | `tests/jarvis-v2-event-client.test.ts`, `tests/jarvis-event-cursor.test.ts`, `providers.tsx` backoff                                    |
+| A12 | Approval edit/version/cc-bcc          | `test_approval_postgres.py`, `test_v4_postgres.py`, `test_f01_f12_regressions.py::test_A12_*`                                           |
+| A13 | Deny / expire resume                  | `decision.py`, `task_review_graph.py` paused-thread sweep                                                                               |
+| A14 | Read Calendar / Gmail scoped          | `test_workspace_changes.py`, `gmail_monitor.py` incremental `gmailHistoryId`; live sandbox pending                                      |
+| A15 | Browser SSRF / navigation             | `test_connectors_and_security.py`, `test_f01_f12_regressions.py::test_A15_A16_*`; live Docker 720p pending                              |
+| A16 | Takeover / Chrome bridge revoke       | `tests/personal-chrome.test.mjs`, `test_f01_f12_regressions.py::test_A15_A16_*`                                                         |
+| A17 | Résumé consent & profile 409          | `test_f01_f12_regressions.py::test_A17_*`, `profile.py` `consentExternalProcessing`                                                     |
+| A18 | Job Scout readiness & freshness       | `test_career_evidence.py`, `ats_sources.py` salary norm, `applications-panel.tsx`                                                       |
+| A19 | Gmail triage classes                  | `test_v17.py`, `test_f01_f12_regressions.py::test_A19_*`                                                                                |
+| A20 | Skill opt-in / decline / dedupe       | `skill_architect.py`, `test_wave2_learning.py`                                                                                          |
+| A21 | Routines dedupe & quiet hours         | `main.py::_scheduled_routines_tick` (`RoutineOccurrence` + leader lock + quiet hours)                                                   |
+| A22 | Canonical memory stats / FTS fallback | `agent_v2.py::compute_canonical_memory_stats`, `hybrid_retriever.py` savepoint `ts_rank_cd`                                             |
+| A23 | Logout / account switch reset         | `client-reset.ts`, `logout-button.tsx`, `providers.tsx` teardown                                                                        |
+| A24 | Strict-free outage                    | `llm_router.py`, `test_wave5_gateway.py`                                                                                                |
+| A25 | Voice interruption / audio bleed      | `unified_voice.py` `turnId` frames + `cancel` decoupling, `voice-client.ts`; live audio fixture pending                                 |
+| A26 | Today/Chat responsive viewports       | `tests/e2e/research-panel.test.ts` (headless Chrome 390/1366/1440); full authenticated Playwright pending                               |
+| A27 | Backup / retention dedupe             | `main.py` leader locks, `event_journal_retention_daily`                                                                                 |
+| A28 | Fresh DB / upgrade / restore          | CI `PostgreSQL fresh install, upgrade and restore` (`verify-db-migrations.sh`) passed                                                   |
+| A29 | Portfolio / CMS / host routing        | `tests/e2e/host-routing.test.ts` (18/18 prefixes)                                                                                       |
+| A30 | Prompt injection / untrusted output   | `test_policy.py`, `test_native_turn.py`                                                                                                 |
+| A31 | Long notes / pagination               | `obsidian_tools.py` chunking, `obsidian.py` `offset`/`max_chars`/`truncated`                                                            |
+| A32 | No read-side writes                   | `today.py`, `test_today_metrics.py`                                                                                                     |
+
 ## Earlier Baseline (pre-completion pass, `b50f90d`)
 
 | Command                                                 | Result                                                                               |

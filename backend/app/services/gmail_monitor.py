@@ -269,21 +269,65 @@ async def sync_and_triage_gmail(
     try:
         headers = {"Authorization": f"Bearer {access_token}"}
         async with httpx.AsyncClient(timeout=20.0) as client:
-            list_resp = await client.get(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages",
-                headers=headers,
-                params={"q": "in:inbox is:unread", "maxResults": max_messages},
-            )
-            if list_resp.status_code == 403:
-                await handle.finish("failed", "Missing gmail.readonly scope")
-                return {
-                    "ok": False,
-                    "connected": True,
-                    "error": "Gmail scope missing. Re-connect Google Workspace in Settings.",
-                    "items": [],
-                }
-            list_resp.raise_for_status()
-            msg_refs = list_resp.json().get("messages", [])[:max_messages]
+            msg_refs: list[dict[str, Any]] = []
+            latest_history_id: str | None = None
+            stored_cursor = str(getattr(cred, "gmailHistoryId", None) or "").strip()
+            used_incremental = False
+            if stored_cursor:
+                hist_resp = await client.get(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/history",
+                    headers=headers,
+                    params={
+                        "startHistoryId": stored_cursor,
+                        "historyTypes": "messageAdded",
+                        "maxResults": max_messages,
+                    },
+                )
+                if hist_resp.status_code == 403:
+                    await handle.finish("failed", "Missing gmail.readonly scope")
+                    return {
+                        "ok": False,
+                        "connected": True,
+                        "error": "Gmail scope missing. Re-connect Google Workspace in Settings.",
+                        "items": [],
+                    }
+                if hist_resp.is_success:
+                    hist_json = hist_resp.json()
+                    latest_history_id = str(hist_json.get("historyId") or "") or None
+                    seen_ids: set[str] = set()
+                    for entry in hist_json.get("history", []) or []:
+                        for added in entry.get("messagesAdded", []) or []:
+                            m = added.get("message") or {}
+                            mid = str(m.get("id") or "")
+                            if mid and mid not in seen_ids:
+                                seen_ids.add(mid)
+                                msg_refs.append({"id": mid})
+                    msg_refs = msg_refs[:max_messages]
+                    used_incremental = True
+            if not used_incremental:
+                list_resp = await client.get(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+                    headers=headers,
+                    params={"q": "in:inbox is:unread", "maxResults": max_messages},
+                )
+                if list_resp.status_code == 403:
+                    await handle.finish("failed", "Missing gmail.readonly scope")
+                    return {
+                        "ok": False,
+                        "connected": True,
+                        "error": "Gmail scope missing. Re-connect Google Workspace in Settings.",
+                        "items": [],
+                    }
+                list_resp.raise_for_status()
+                msg_refs = list_resp.json().get("messages", [])[:max_messages]
+                prof_resp = await client.get(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+                    headers=headers,
+                )
+                if prof_resp.is_success:
+                    latest_history_id = str(prof_resp.json().get("historyId") or "") or None
+            if latest_history_id:
+                cred.gmailHistoryId = latest_history_id
 
             new_messages: list[dict[str, Any]] = []
             for ref in msg_refs:

@@ -64,8 +64,21 @@ async def test_private_resume_review(monkeypatch):
         files = {"file": ("resume.pdf", sample_pdf(), "application/pdf")}
         assert (await client.post(url, files=files)).status_code == 401
         app.dependency_overrides[get_current_admin] = object
-        assert (await client.post(url, files={"file": ("invalid.pdf", b"bad")})).status_code == 422
-        result = (await client.post(url, files=files)).json()
+        assert (await client.post(url, files=files)).status_code == 400
+        assert (
+            await client.post(
+                url,
+                files={"file": ("invalid.pdf", b"bad")},
+                data={"consentExternalProcessing": "true"},
+            )
+        ).status_code == 422
+        result = (
+            await client.post(
+                url,
+                files=files,
+                data={"consentExternalProcessing": "true"},
+            )
+        ).json()
         assert result["fields"] == {
             "fullName": "Test Developer",
             "skills": "React",

@@ -51,12 +51,13 @@ def trusted(url, hosts):
 
 
 @asynccontextmanager
-async def session(scope):
-    if not composio_enabled() or not os.getenv("COMPOSIO_API_KEY"):
+async def session(scope, *, api_key: str | None = None):
+    key = (api_key or os.getenv("COMPOSIO_API_KEY") or "").strip()
+    if not composio_enabled() or not key:
         raise RuntimeError("Connector disabled")
     from composio import SESSION_PRESET_DIRECT_TOOLS, AsyncComposio
 
-    async with asyncio.timeout(25), AsyncComposio(api_key=os.environ["COMPOSIO_API_KEY"]) as client:
+    async with asyncio.timeout(25), AsyncComposio(api_key=key) as client:
         router = await client.create(
             user_id=user_key(scope),
             toolkits=["github"],
@@ -70,8 +71,8 @@ async def session(scope):
             await router.delete()
 
 
-async def connection(scope, *, authorize=False):
-    async with session(scope) as router:
+async def connection(scope, *, authorize=False, api_key=None):
+    async with session(scope, api_key=api_key) as router:
         result = await router.toolkits(toolkits=["github"], is_connected=True)
         if any(item.slug == "github" for item in result.items):
             return {"status": "connected"}
@@ -110,13 +111,13 @@ def extract_prs(payload, repo):
     return result
 
 
-async def list_prs(scope, repo):
+async def list_prs(scope, repo, *, api_key=None):
     import httpx2
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
     async def read(ctx, args):
-        async with session(scope) as router:
+        async with session(scope, api_key=api_key) as router:
             url = trusted(
                 router.mcp.url, {"backend.composio.dev", "mcp.composio.dev", "mcp.composio.io"}
             )

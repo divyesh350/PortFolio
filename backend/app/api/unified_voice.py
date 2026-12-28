@@ -573,7 +573,10 @@ async def realtime_tts_ws(
                 await websocket.send_json({"type": "pong"})
                 continue
             if msg_type == "cancel":
-                await _cancel_active()
+                if bool(msg.get("cancelTask", False)):
+                    await _cancel_active()
+                else:
+                    cancel_event.set()
                 await websocket.send_json({"type": "cancelled"})
                 continue
             if msg_type in ("audio_turn", "text_turn"):

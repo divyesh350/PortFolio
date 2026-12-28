@@ -153,6 +153,7 @@ export function useCandidateProfile({
     try {
       const body = new FormData();
       body.append("file", file);
+      body.append("consentExternalProcessing", "true");
       const res = await fetch("/api/browser/candidate-profile/resume", {
         method: "POST",
         body,

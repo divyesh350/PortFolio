@@ -48,6 +48,7 @@ export function TodayHudClient() {
     closeSkill,
     voice,
   } = workspace;
+  const [coreExpanded, setCoreExpanded] = useState(false);
   const pendingApprovals = snapshot?.pendingProposals ?? [];
   const [approvedReceipts, setApprovedReceipts] = useState<
     PendingProposalDto[]
@@ -109,19 +110,33 @@ export function TodayHudClient() {
           onClose={closeSkill}
         />
       ) : null}
+      <button
+        type="button"
+        aria-pressed={coreExpanded}
+        aria-label={
+          coreExpanded ? "Restore dashboard panels" : "Expand Neural Core"
+        }
+        onClick={() => setCoreExpanded((prev) => !prev)}
+        className="absolute right-4 bottom-4 z-30 hidden rounded-md border border-cd-line bg-cd-surface/85 px-2.5 py-1 font-mono text-3xs tracking-label text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text lg:inline-flex"
+      >
+        {coreExpanded ? "Show panels" : "Expand core"}
+      </button>
+
       {/* Top Center Header & Status Chip */}
       <HeaderPanel {...workspace} />
 
       {/* Left Floating Rail */}
-      <OverviewPanel {...workspace} />
+      {!coreExpanded && <OverviewPanel {...workspace} />}
 
       {/* Right Floating Rail */}
       <aside
         className={cn(
           "absolute inset-y-4 right-4 z-20 w-79 flex-col gap-2.5 overflow-y-auto",
-          mobilePane === "right"
-            ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
-            : "hidden lg:flex",
+          coreExpanded
+            ? "hidden"
+            : mobilePane === "right"
+              ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
+              : "hidden lg:flex",
         )}
       >
         {decisionError && (

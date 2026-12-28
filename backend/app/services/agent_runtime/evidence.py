@@ -253,3 +253,50 @@ def validate_response_claims(
 def evidence_to_dict(ref: EvidenceRef) -> dict[str, Any]:
     """Serialize an EvidenceRef into JSON-safe dict for DB/event persistence."""
     return ref.model_dump(mode="json")
+
+
+async def persist_evidence_records(
+    db: Any,
+    *,
+    scope: Any,
+    run_id: str,
+    evidence_refs: list[EvidenceRef],
+    task_id: str | None = None,
+    tool_call_id: str | None = None,
+) -> int:
+    """Persist immutable server-owned `JarvisEvidenceRecord` rows for a run/task."""
+    from datetime import UTC, datetime
+
+    from app.db.models.base import new_id
+    from app.db.models.workflow import JarvisEvidenceRecord
+
+    saved = 0
+    for ref in evidence_refs:
+        try:
+            obs = datetime.fromisoformat(ref.observed_at.replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            obs = datetime.now(UTC)
+        db.add(
+            JarvisEvidenceRecord(
+                id=new_id(),
+                tenantId=scope.tenant_id,
+                ownerId=scope.owner_id,
+                runId=run_id,
+                taskId=task_id,
+                toolCallId=tool_call_id,
+                provider=ref.provider,
+                sourceKind=ref.source_kind,
+                sourceTitle=(ref.source_title or "")[:300],
+                sourceUrl=ref.source_url,
+                observedAt=obs,
+                excerpt=(ref.excerpt or "")[:1000] if ref.excerpt else None,
+                fieldIdsJson=list(ref.field_ids or []),
+                contentHash=compute_evidence_hash(
+                    ref.evidence_id, ref.source_url or "", ref.excerpt or ""
+                ),
+            )
+        )
+        saved += 1
+    if saved:
+        await db.flush()
+    return saved
