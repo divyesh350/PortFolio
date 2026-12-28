@@ -59,6 +59,7 @@ test(
         alias: { "@": join(process.cwd(), "src") },
         define: {
           "process.env.NODE_ENV": '"production"',
+          "process.env": "{}",
           "process.env.__NEXT_ROUTER_BASEPATH": '""',
         },
       });
@@ -67,7 +68,7 @@ test(
         page,
         "<!doctype html><style>" +
           styles +
-          '</style><body><main style="max-width:264px"></main><script src="panel.js"></script></body>',
+          '</style><body><main style="max-width:264px"></main><script>window.onerror=(message)=>document.body.dataset.error=message</script><script src="panel.js"></script></body>',
       );
       for (const size of ["390,844", "1366,768", "1440,900"]) {
         const result = spawnSync(

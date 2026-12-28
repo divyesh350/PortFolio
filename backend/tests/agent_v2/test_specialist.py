@@ -58,3 +58,20 @@ async def test_disallowed_task_never_calls_search():
     with pytest.raises(ValueError, match="prohibited"):
         await research(task, None, None, search, AsyncMock())
     search.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer", ["No source", "Fake reference [2]", "See https://invented.invalid [1]"]
+)
+async def test_unverified_references_do_not_complete(answer):
+    search = AsyncMock(
+        return_value={
+            "provider": "fixture",
+            "results": [{"url": "https://example.org/info", "snippet": "Study"}],
+        }
+    )
+    result = await research(
+        make_task(), None, None, search, AsyncMock(return_value={"text": answer})
+    )
+    assert result.state == RunState.FAILED and result.error_code == "INVALID_CITATIONS"

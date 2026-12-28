@@ -3031,9 +3031,7 @@ async def run_neural_turn(
                     "tool_calls": [{"name": "web_search", "arguments": {"query": clean_prompt}}],
                 }
             else:
-                llm_res = await call_llm(
-                    db,
-                    redis_client,
+                model_options = dict(
                     system_prompt=initial_assembled.system_prompt,
                     user_prompt=initial_assembled.user_prompt,
                     history=initial_assembled.history,
@@ -3048,6 +3046,26 @@ async def run_neural_turn(
                     model_override=model_override,
                     context_builder=_build_for_spec,
                 )
+                if agent_v2_enabled() and not sliced_tools and 0 < len(clean_prompt) <= 32000:
+                    from app.services.agent_runtime.conversation import direct_turn
+
+                    llm_res = await direct_turn(
+                        db,
+                        redis_client,
+                        scope=active_scope,
+                        run_id=handle.run.id,
+                        session_id=session_id,
+                        temporary=is_temporary or not save_messages,
+                        voice=voice_mode,
+                        text=clean_prompt,
+                        generate=call_llm,
+                        check_cancel=lambda: _assert_not_cancelled(
+                            redis_client, handle, disconnect_check
+                        ),
+                        **model_options,
+                    )
+                else:
+                    llm_res = await call_llm(db, redis_client, **model_options)
             model_used = str(llm_res.get("model") or "deterministic")
             reply_text = str(llm_res.get("text") or "").strip()
             provider_unavailable = bool(llm_res.get("providerUnavailable"))
@@ -3087,7 +3105,7 @@ async def run_neural_turn(
             else:
                 tool_transcript: list[dict[str, Any]] = []
                 all_called_tools: set[str] = set()
-                max_rounds = 4
+                max_rounds = 0 if llm_res.get("runtime") == "v2" else 4
 
                 for step_idx in range(max_rounds):
                     await _assert_not_cancelled(redis_client, handle, disconnect_check)

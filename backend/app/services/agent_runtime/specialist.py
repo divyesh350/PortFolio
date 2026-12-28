@@ -1,5 +1,6 @@
 """Read-only public research executed through the scoped agent graph."""
 
+import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -97,7 +98,7 @@ async def research(task, db, redis, search, generate):
             db,
             redis,
             system_prompt=load_prompt("specialist_v2")
-            + "\nSummarize only supplied excerpts. Cite by number. No external actions or invented contact details.",
+            + "\nSummarize only supplied excerpts. Cite by number using [1], [2] and so on. Do not include URLs. No external actions or invented contact details.",
             user_prompt=spec.model_dump_json() + "\n" + wrap_untrusted_data("search", snippets),
             free_only=True,
             task_type="private",
@@ -108,6 +109,17 @@ async def research(task, db, redis, search, generate):
                 "outcome": "failed",
                 "error_code": "MODEL_UNAVAILABLE",
                 "final_text": "No model response.",
+            }
+        cited = re.findall(r"\[(\d+)\]", reply)
+        if (
+            not cited
+            or any(len(n) > 3 or not 1 <= int(n) <= len(refs) for n in cited)
+            or re.search(r"https?://", reply, re.I)
+        ):
+            return {
+                "outcome": "failed",
+                "error_code": "INVALID_CITATIONS",
+                "final_text": "The generated citations could not be checked.",
             }
         sources = "\n".join(f"[{i}] {item['source_url']}" for i, item in enumerate(refs, 1))
         return {"outcome": "final", "final_text": reply + "\n\nSources\n" + sources}
