@@ -191,8 +191,12 @@ def _build_deterministic_reply(
         for r in reminders[:4]:
             lines.append(f"- Reminder: **{r.get('title', 'Reminder')}**")
 
-    if "research" in tool_outputs:
-        r = tool_outputs["research"]
+    research_key = next(
+        (k for k in tool_outputs if k == "research" or k.startswith("research_")),
+        None,
+    )
+    if research_key is not None:
+        r = tool_outputs[research_key]
         # Handle unified research result format
         if r.get("error"):
             lines.append(f"Research error: {r['error']}")

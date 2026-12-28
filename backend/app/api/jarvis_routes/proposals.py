@@ -107,6 +107,11 @@ def _require_binding(payload: ProposalDecision, proposal: JarvisProposal) -> Non
             status_code=409,
             detail="This approval is stale. Refresh and review the current revision.",
         )
+    if payload.payloadHash not in {proposal.payloadHash, (proposal.payloadHash or "")[:24]}:
+        raise HTTPException(
+            status_code=409,
+            detail="This approval is stale. Refresh and review the current revision.",
+        )
 
 
 @router.get("/proposals")
@@ -186,7 +191,11 @@ async def decide_proposal(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     proposal = await _load_scoped(db, admin, proposal_id)
-    if proposal.status not in {"pending", "draft"}:
+    if proposal.status == "draft":
+        raise HTTPException(
+            status_code=422, detail="This draft is incomplete and cannot be approved yet."
+        )
+    if proposal.status != "pending":
         raise HTTPException(status_code=409, detail=f"Proposal already {proposal.status}")
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")

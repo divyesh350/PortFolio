@@ -85,6 +85,7 @@ async def get_today_overview(
         indexed_notes,
     ) = map(int, metrics)
 
+    pending_now = datetime.now(UTC)
     pending_proposals_rows = (
         (
             await db.execute(
@@ -93,9 +94,9 @@ async def get_today_overview(
                     JarvisProposal.tenantId == scope.tenant_id,
                     JarvisProposal.ownerId == scope.owner_id,
                     JarvisProposal.status == "pending",
+                    (JarvisProposal.expiresAt.is_(None) | (JarvisProposal.expiresAt > pending_now)),
                 )
                 .order_by(desc(JarvisProposal.createdAt))
-                .limit(10)
             )
         )
         .scalars()

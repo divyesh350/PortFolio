@@ -19,6 +19,8 @@ import { cn } from "@/lib/cn";
 const groups = [
   { label: "Today", links: [{ href: "/today", label: "Today" }] },
   { label: "Chat", links: [{ href: "/chat", label: "Chat" }] },
+  { label: "Tasks", links: [{ href: "/tasks", label: "Tasks" }] },
+  { label: "Agents", links: [{ href: "/agents", label: "Agents" }] },
   { label: "Inbox", links: [{ href: "/mail", label: "Mail and approvals" }] },
   {
     label: "Plan",

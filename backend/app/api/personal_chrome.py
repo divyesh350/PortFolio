@@ -199,7 +199,8 @@ async def desktop_request(redis: Any, user: Any, payload: DesktopRequest) -> dic
             if not await redis.set(nonce_key, "1", ex=180, nx=True):
                 raise HTTPException(403, "Device command replay rejected.")
             return {"task": command.get("payload"), "command": command}
-        return {"task": parsed, "command": None}
+        # Reject legacy raw commands lacking explicit capability envelope (AUD-12).
+        raise HTTPException(403, "Legacy device command rejected; reconnect extension.")
     if payload.action in ("opened", "failed"):
         await redis.set(prefix + ":last", payload.action, ex=600)
     return {"connected": True}

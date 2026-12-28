@@ -73,42 +73,60 @@ async def suggest_skill_from_turn_job(
     tool_outputs: dict[str, Any],
     run_id: str | None = None,
     session_id: str | None = None,
+    tenant_id: str | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any] | None:
-    """Evaluate a completed turn off-path for reusable skill creation and publish SSE if found."""
+    """Evaluate a completed turn off-path for reusable skill creation with strict scoping."""
+    if not tenant_id or not owner_id:
+        return None
+    from app.db.models.jarvis import JarvisChatSession
+
     maker = get_db_manager().get_active_session_maker()
     redis_client = ctx.get("redis")
-    async with maker() as db:
-        suggestion = await maybe_suggest_skill_from_turn(
-            db,
-            redis_client,
-            prompt=prompt,
-            agents_used=agents_used,
-            tool_outputs=tool_outputs,
-        )
-        if suggestion:
-            stmt = select(JarvisMessage).where(JarvisMessage.role == "assistant")
-            if session_id:
-                stmt = stmt.where(JarvisMessage.sessionId == session_id)
-            recent = (
-                (await db.execute(stmt.order_by(desc(JarvisMessage.createdAt)).limit(6)))
-                .scalars()
-                .all()
+    with account_context(tenant_id, owner_id):
+        async with maker() as db:
+            suggestion = await maybe_suggest_skill_from_turn(
+                db,
+                redis_client,
+                prompt=prompt,
+                agents_used=agents_used,
+                tool_outputs=tool_outputs,
             )
-            target = next(
-                (msg for msg in recent if (msg.metadataJson or {}).get("runId") == run_id),
-                recent[0] if recent else None,
-            )
-            if target is not None:
-                meta = dict(target.metadataJson or {})
-                if not meta.get("skillSuggestion"):
-                    target.metadataJson = {**meta, "skillSuggestion": suggestion}
-                    flag_modified(target, "metadataJson")
-                    await db.commit()
+            if suggestion:
+                stmt = (
+                    select(JarvisMessage)
+                    .join(JarvisChatSession, JarvisMessage.sessionId == JarvisChatSession.id)
+                    .where(
+                        JarvisMessage.role == "assistant",
+                        JarvisChatSession.tenantId == tenant_id,
+                        JarvisChatSession.ownerId == owner_id,
+                        JarvisChatSession.isTemporary.is_(False),
+                    )
+                )
+                if session_id:
+                    stmt = stmt.where(JarvisMessage.sessionId == session_id)
+                recent = (
+                    (await db.execute(stmt.order_by(desc(JarvisMessage.createdAt)).limit(6)))
+                    .scalars()
+                    .all()
+                )
+                target = next(
+                    (msg for msg in recent if (msg.metadataJson or {}).get("runId") == run_id),
+                    recent[0] if recent else None,
+                )
+                if target is not None:
+                    meta = dict(target.metadataJson or {})
+                    if not meta.get("skillSuggestion"):
+                        target.metadataJson = {**meta, "skillSuggestion": suggestion}
+                        flag_modified(target, "metadataJson")
+                        await db.commit()
     if suggestion and redis_client is not None:
         await _publish_live_frame(
             redis_client,
             {
                 "kind": "skill_suggestion",
+                "tenantId": tenant_id,
+                "ownerId": owner_id,
                 "runId": run_id,
                 "sessionId": session_id,
                 "skillSuggestion": suggestion,
@@ -204,10 +222,67 @@ def _redis_settings() -> RedisSettings:
     return RedisSettings.from_dsn(get_settings().redis_url)
 
 
+async def run_specialist_graph_job(
+    ctx: dict[str, Any],
+    task_id: str,
+    tenant_id: str,
+    owner_id: str,
+) -> dict[str, Any]:
+    """Claim and execute a durable v2 specialist task with heartbeat lease and cancel checks."""
+    from datetime import UTC, datetime
+
+    from app.core.utils import AccountScope
+    from app.services.agent_runtime.contracts import RuntimeEventType
+    from app.services.agent_runtime.task_service import (
+        claim_task,
+        emit_journal_event,
+        is_task_cancelled,
+    )
+
+    redis_client = ctx.get("redis")
+    scope = AccountScope(tenant_id=tenant_id, owner_id=owner_id)
+    maker = get_db_manager().get_active_session_maker()
+    worker_id = f"worker:{task_id[:8]}"
+    with account_context(tenant_id, owner_id):
+        async with maker() as db:
+            task = await claim_task(db, task_id=task_id, lease_owner=worker_id)
+            if task is None:
+                return {"status": "skipped", "taskId": task_id}
+            await emit_journal_event(
+                db,
+                redis_client,
+                scope=scope,
+                event_type=RuntimeEventType.TASK_UPDATED,
+                run_id=task.parentRunId or task.id,
+                task_id=task.id,
+                conversation_id=task.conversationId,
+                data={"state": "running", "phase": "starting", "title": task.title},
+            )
+            await db.commit()
+            if await is_task_cancelled(redis_client, scope, task.id):
+                task.status = "cancelled"
+                task.phase = "cancelled"
+                task.finishedAt = datetime.now(UTC)
+                await emit_journal_event(
+                    db,
+                    redis_client,
+                    scope=scope,
+                    event_type=RuntimeEventType.TASK_CANCELLED,
+                    run_id=task.parentRunId or task.id,
+                    task_id=task.id,
+                    conversation_id=task.conversationId,
+                    data={"state": "cancelled"},
+                )
+                await db.commit()
+                return {"status": "cancelled", "taskId": task.id}
+            return {"status": "running", "taskId": task.id}
+
+
 class WorkerSettings:
     functions: ClassVar[list[Any]] = [
         qa_form_job,
         run_specialist,
+        run_specialist_graph_job,
         run_swarm,
         execute_browser_session_job,
         suggest_skill_from_turn_job,

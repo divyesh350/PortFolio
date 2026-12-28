@@ -181,13 +181,18 @@ def evaluate_draft(proposal: JarvisProposal) -> dict[str, Any]:
                     "message": "Estimate must be a positive whole number of minutes",
                 }
             )
-    if (
-        entity == "task"
-        and after.get("startAt")
-        and after.get("dueDate")
-        and str(after["startAt"]) > str(after["dueDate"])
-    ):
-        errors.append({"field": "startAt", "message": "Start must be on or before the due time"})
+    if entity == "task" and after.get("startAt") and after.get("dueDate"):
+        try:
+            start_dt = as_utc(datetime.fromisoformat(str(after["startAt"]).replace("Z", "+00:00")))
+            due_dt = as_utc(datetime.fromisoformat(str(after["dueDate"]).replace("Z", "+00:00")))
+            if start_dt is not None and due_dt is not None and start_dt > due_dt:
+                errors.append(
+                    {"field": "startAt", "message": "Start must be on or before the due time"}
+                )
+        except ValueError:
+            errors.append(
+                {"field": "startAt", "message": "Start and due times must be valid ISO dates"}
+            )
     if entity == "goal" and after.get("current") is not None:
         try:
             float(after["current"])

@@ -15,9 +15,11 @@ from app.core.utils import (
     owned_or_legacy_owner,
     redis_delete,
     resolve_account_scope,
+    scope_redis_key,
     tenant_redis_key,
 )
 from app.db.models.jarvis import (
+    BrowserProviderConfig,
     BrowserSession,
     BrowserSiteConfig,
     CandidateApplyProfile,
@@ -342,6 +344,7 @@ async def _delete_browser(db: AsyncSession, scope: AccountScope) -> dict[str, in
         "sessions": await _delete(db, BrowserSession, *owned(BrowserSession, scope)),
         "connections": await _delete(db, SiteConnection, *owned(SiteConnection, scope)),
         "sites": await _delete(db, BrowserSiteConfig, *owned(BrowserSiteConfig, scope)),
+        "providers": await _delete(db, BrowserProviderConfig, *owned(BrowserProviderConfig, scope)),
     }
 
 
@@ -361,10 +364,8 @@ async def _reset_persona(db: AsyncSession, scope: AccountScope) -> dict[str, int
         update(PersonaConfig)
         .where(
             PersonaConfig.isActive.is_(True),
-            or_(
-                PersonaConfig.tenantId.is_(None),
-                PersonaConfig.tenantId == scope.tenant_id,
-            ),
+            PersonaConfig.tenantId == scope.tenant_id,
+            PersonaConfig.ownerId == scope.owner_id,
         )
         .values(isActive=False)
     )
@@ -390,14 +391,17 @@ async def _purge_redis(redis_client: Any, scope: AccountScope, categories: set[s
         suffixes.extend(["jarvis:chat", "jarvis:voice:turn"])
     if "brain" in categories:
         suffixes.append("jarvis:brain")
-    keys = [tenant_redis_key(scope.tenant_id, suffix) for suffix in suffixes]
+    keys = [scope_redis_key(scope, suffix) for suffix in suffixes]
+    # Include legacy tenant-scoped keys only for the default single-owner account.
+    if scope.owner_id == "default":
+        keys.extend(tenant_redis_key(scope.tenant_id, suffix) for suffix in suffixes)
     await redis_delete(redis_client, *keys)
     scan = getattr(redis_client, "scan_iter", None)
     if scan is None:
         return
-    prefixes = [tenant_redis_key(scope.tenant_id, "jarvis:")]
+    prefixes = [scope_redis_key(scope, "jarvis:")]
     if "chat" in categories:
-        prefixes.append("jarvis:voice:")
+        prefixes.append(scope_redis_key(scope, "jarvis:voice:"))
     matched: list[str] = []
     with contextlib.suppress(Exception):
         for prefix in prefixes:

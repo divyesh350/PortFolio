@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -51,6 +52,7 @@ from app.services.telemetry_bus import (
 )
 from app.services.tool_registry import build_connected_tools_snapshot
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -219,11 +221,15 @@ async def stream_telemetry_events(
                         parsed = json.loads(raw_data)
                     except json.JSONDecodeError:
                         continue
-                    frame_tid = str(parsed.get("tenantId") or "default")
-                    frame_oid = str(parsed.get("ownerId") or "default")
-                    # Strict tenant & owner stream isolation.
+                    frame_tid = str(parsed.get("tenantId") or "")
+                    frame_oid = str(parsed.get("ownerId") or "")
+                    # Strict tenant & owner stream isolation — drop unscoped frames.
+                    if not frame_tid or not frame_oid:
+                        continue
                     if frame_tid != scope.tenant_id or frame_oid != scope.owner_id:
                         continue
+                    evt_seq = parsed.get("seq")
+                    id_prefix = f"id: {evt_seq}\n" if evt_seq else ""
                     kind = parsed.get("kind")
                     if kind == "token":
                         evt_name = "token"
@@ -233,9 +239,11 @@ async def stream_telemetry_events(
                         evt_name = "background_update"
                     elif kind == "swarm_update":
                         evt_name = "swarm_update"
+                    elif kind == "task_update":
+                        evt_name = str(parsed.get("type") or "task.updated")
                     else:
                         evt_name = "telemetry"
-                    yield f"event: {evt_name}\ndata: {raw_data}\n\n"
+                    yield f"{id_prefix}event: {evt_name}\ndata: {raw_data}\n\n"
                 else:
                     yield ": ping\n\n"
                     await asyncio.sleep(0.5)
@@ -604,7 +612,7 @@ async def execute_neural_turn(
         # Guard concurrent duplicate submissions with an atomic Redis SET NX lock.
         if redis_client is not None and inflight_key:
             try:
-                acquired = await redis_client.set(inflight_key, "1", ex=90, nx=True)
+                acquired = await redis_client.set(inflight_key, "1", ex=180, nx=True)
                 if not acquired:
                     return JSONResponse(
                         status_code=409,
@@ -616,8 +624,8 @@ async def execute_neural_turn(
                             },
                         },
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Inflight turn lock unavailable: %s", type(exc).__name__)
 
     try:
         result = await run_neural_turn(

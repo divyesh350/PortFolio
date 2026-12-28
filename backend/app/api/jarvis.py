@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from app.api.jarvis_routes.agent_v2 import router as agent_v2_router
 from app.api.jarvis_routes.artifacts import router as artifacts_router
 from app.api.jarvis_routes.briefing import router as briefing_router
 from app.api.jarvis_routes.chats import router as chats_router
@@ -30,3 +31,4 @@ router.include_router(proposals_router)
 router.include_router(preferences_router)
 router.include_router(briefing_router)
 router.include_router(media_router)
+router.include_router(agent_v2_router)

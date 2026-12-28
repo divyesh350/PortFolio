@@ -100,6 +100,8 @@ class JarvisSkillRun(Base):
     __tablename__ = "JarvisSkillRun"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
     skillId: Mapped[str] = mapped_column(
         "skillId", ForeignKey("JarvisSkill.id", ondelete="CASCADE"), nullable=False
     )

@@ -114,7 +114,8 @@ async def is_blocked_host_or_ip(hostname: str) -> bool:
                 if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
                     return True
     except OSError:
-        return False
+        # Fail closed on DNS resolution failure so SSRF checks cannot be bypassed.
+        return True
     return False
 
 

@@ -46,13 +46,23 @@ async def link_note_to_project(
 ) -> dict[str, Any]:
     """Bidirectionally link an Obsidian note with a `WorkspaceProject` and its Hub note."""
     vault_root = get_settings().obsidian_vault_path
+    from app.core.utils import owned, resolve_account_scope
+
+    scope = resolve_account_scope()
     proj = (
-        await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == project_ref))
+        await db.execute(
+            select(WorkspaceProject).where(
+                WorkspaceProject.id == project_ref, *owned(WorkspaceProject, scope)
+            )
+        )
     ).scalar_one_or_none()
     if proj is None:
         proj = (
             await db.execute(
-                select(WorkspaceProject).where(WorkspaceProject.title.ilike(f"%{project_ref}%"))
+                select(WorkspaceProject).where(
+                    WorkspaceProject.title.ilike(f"%{project_ref}%"),
+                    *owned(WorkspaceProject, scope),
+                )
             )
         ).scalar_one_or_none()
 
@@ -155,20 +165,27 @@ async def _index_note_as_ai_memory(
     content: str,
     rel_path: str,
 ) -> bool:
-    """Persist an Obsidian note into `KnowledgeEmbedding` so JARVIS recalls it as memory."""
+    """Persist an Obsidian note into scoped `KnowledgeEmbedding` so JARVIS recalls it."""
+    from app.core.utils import resolve_account_scope
+
+    scope = resolve_account_scope()
     await db.execute(
         update(KnowledgeEmbedding)
         .where(
+            KnowledgeEmbedding.tenantId == scope.tenant_id,
+            KnowledgeEmbedding.ownerId == scope.owner_id,
             KnowledgeEmbedding.sourceType == "obsidian_note",
             KnowledgeEmbedding.sourceRef == rel_path,
             KnowledgeEmbedding.isActive.is_(True),
         )
         .values(isActive=False)
     )
-    excerpt = f"{title}\n\n{content[:3500]}".strip()
+    excerpt = f"{title}\n\n{content[:16000]}".strip()
     vec = await generate_gemini_embedding(db, excerpt)
     db.add(
         KnowledgeEmbedding(
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
             title=title[:140],
             content=excerpt,
             category="obsidian",

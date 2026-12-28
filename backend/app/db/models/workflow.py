@@ -129,28 +129,51 @@ class DurableTaskRun(Base):
     tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
     ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
     sessionId: Mapped[str | None] = mapped_column("sessionId", String, nullable=True)
+    conversationId: Mapped[str | None] = mapped_column("conversationId", String, nullable=True)
+    agentId: Mapped[str | None] = mapped_column("agentId", String, nullable=True)
     parentRunId: Mapped[str | None] = mapped_column(
         "parentRunId",
         String,
         ForeignKey("DurableTaskRun.id", ondelete="SET NULL"),
         nullable=True,
     )
+    retryOfId: Mapped[str | None] = mapped_column("retryOfId", String, nullable=True)
     originRevision: Mapped[int | None] = mapped_column("originRevision", Integer, nullable=True)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)
+    objectiveJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "objectiveJson", JSONB, nullable=True
+    )
+    policyJson: Mapped[dict[str, Any] | None] = mapped_column("policyJson", JSONB, nullable=True)
+    idempotencyKey: Mapped[str | None] = mapped_column("idempotencyKey", String, nullable=True)
     status: Mapped[str] = mapped_column(String, default="queued", nullable=False)
     phase: Mapped[str | None] = mapped_column(String, nullable=True)
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    maxAttempts: Mapped[int] = mapped_column("maxAttempts", Integer, default=3, nullable=False)
     fenceToken: Mapped[int] = mapped_column("fenceToken", BigInteger, default=0, nullable=False)
     leaseOwner: Mapped[str | None] = mapped_column("leaseOwner", String, nullable=True)
     leaseExpiresAt: Mapped[datetime | None] = mapped_column(
         "leaseExpiresAt", DateTime(timezone=True), nullable=True
+    )
+    heartbeatAt: Mapped[datetime | None] = mapped_column(
+        "heartbeatAt", DateTime(timezone=True), nullable=True
+    )
+    startedAt: Mapped[datetime | None] = mapped_column(
+        "startedAt", DateTime(timezone=True), nullable=True
+    )
+    finishedAt: Mapped[datetime | None] = mapped_column(
+        "finishedAt", DateTime(timezone=True), nullable=True
+    )
+    cancelRequestedAt: Mapped[datetime | None] = mapped_column(
+        "cancelRequestedAt", DateTime(timezone=True), nullable=True
     )
     filtersJson: Mapped[dict[str, Any] | None] = mapped_column("filtersJson", JSONB, nullable=True)
     prohibitionsJson: Mapped[Any | None] = mapped_column("prohibitionsJson", JSONB, nullable=True)
     countersJson: Mapped[dict[str, Any] | None] = mapped_column(
         "countersJson", JSONB, nullable=True
     )
+    resultRef: Mapped[str | None] = mapped_column("resultRef", String, nullable=True)
     lastVerifiedArtifactId: Mapped[str | None] = mapped_column(
         "lastVerifiedArtifactId", String, nullable=True
     )
@@ -162,6 +185,7 @@ class DurableTaskRun(Base):
     )
     errorCode: Mapped[str | None] = mapped_column("errorCode", String, nullable=True)
     errorMessage: Mapped[str | None] = mapped_column("errorMessage", Text, nullable=True)
+    errorSummary: Mapped[str | None] = mapped_column("errorSummary", Text, nullable=True)
     enqueueConfirmedAt: Mapped[datetime | None] = mapped_column(
         "enqueueConfirmedAt", DateTime(timezone=True), nullable=True
     )
@@ -308,4 +332,175 @@ class LlmUsageEvent(Base):
     status: Mapped[str] = mapped_column(String, default="ok", nullable=False)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class JarvisEventJournal(Base):
+    """Scoped monotonic event journal powering replayable Last-Event-ID SSE streams."""
+
+    __tablename__ = "JarvisEventJournal"
+    __table_args__ = (
+        Index("JarvisEventJournal_scope_seq_idx", "tenantId", "ownerId", "seq"),
+        Index("JarvisEventJournal_scope_run_seq_idx", "tenantId", "ownerId", "runId", "seq"),
+        Index("JarvisEventJournal_occurredAt_idx", "occurredAt"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    seq: Mapped[int] = mapped_column(BigInteger, autoincrement=True, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    runId: Mapped[str | None] = mapped_column("runId", String, nullable=True)
+    taskId: Mapped[str | None] = mapped_column("taskId", String, nullable=True)
+    conversationId: Mapped[str | None] = mapped_column("conversationId", String, nullable=True)
+    eventType: Mapped[str] = mapped_column("eventType", String, nullable=False)
+    payloadJson: Mapped[dict[str, Any]] = mapped_column(
+        "payloadJson", JSONB, default=dict, nullable=False
+    )
+    occurredAt: Mapped[datetime] = mapped_column(
+        "occurredAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class JarvisOutboxEvent(Base):
+    """Transactional outbox ensuring ARQ task enqueue never drops or duplicates."""
+
+    __tablename__ = "JarvisOutboxEvent"
+    __table_args__ = (
+        Index("JarvisOutboxEvent_status_available_idx", "status", "availableAt"),
+        Index("JarvisOutboxEvent_scope_agg_idx", "tenantId", "ownerId", "aggregateId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    aggregateType: Mapped[str] = mapped_column("aggregateType", String, nullable=False)
+    aggregateId: Mapped[str] = mapped_column("aggregateId", String, nullable=False)
+    jobName: Mapped[str] = mapped_column("jobName", String, nullable=False)
+    payloadJson: Mapped[dict[str, Any]] = mapped_column(
+        "payloadJson", JSONB, default=dict, nullable=False
+    )
+    idempotencyKey: Mapped[str] = mapped_column(
+        "idempotencyKey", String, unique=True, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    availableAt: Mapped[datetime] = mapped_column(
+        "availableAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    claimedBy: Mapped[str | None] = mapped_column("claimedBy", String, nullable=True)
+    leaseExpiresAt: Mapped[datetime | None] = mapped_column(
+        "leaseExpiresAt", DateTime(timezone=True), nullable=True
+    )
+    lastError: Mapped[str | None] = mapped_column("lastError", Text, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    processedAt: Mapped[datetime | None] = mapped_column(
+        "processedAt", DateTime(timezone=True), nullable=True
+    )
+
+
+class JarvisEvidenceRecord(Base):
+    """Immutable server-owned source proofs linked to run outputs and leads."""
+
+    __tablename__ = "JarvisEvidenceRecord"
+    __table_args__ = (
+        Index("JarvisEvidenceRecord_scope_run_idx", "tenantId", "ownerId", "runId"),
+        Index("JarvisEvidenceRecord_expiresAt_idx", "expiresAt"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    runId: Mapped[str] = mapped_column("runId", String, nullable=False)
+    taskId: Mapped[str | None] = mapped_column("taskId", String, nullable=True)
+    toolCallId: Mapped[str | None] = mapped_column("toolCallId", String, nullable=True)
+    provider: Mapped[str | None] = mapped_column(String, nullable=True)
+    sourceKind: Mapped[str] = mapped_column("sourceKind", String, nullable=False)
+    sourceTitle: Mapped[str] = mapped_column("sourceTitle", String, nullable=False)
+    sourceUrl: Mapped[str | None] = mapped_column("sourceUrl", Text, nullable=True)
+    observedAt: Mapped[datetime] = mapped_column(
+        "observedAt", DateTime(timezone=True), nullable=False
+    )
+    excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fieldIdsJson: Mapped[list[str]] = mapped_column(
+        "fieldIdsJson", JSONB, default=list, nullable=False
+    )
+    contentHash: Mapped[str] = mapped_column("contentHash", String, nullable=False)
+    expiresAt: Mapped[datetime | None] = mapped_column(
+        "expiresAt", DateTime(timezone=True), nullable=True
+    )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class JarvisAgentConfig(Base):
+    """Scoped specialist or custom agent configuration bounded by owner permissions."""
+
+    __tablename__ = "JarvisAgentConfig"
+    __table_args__ = (
+        UniqueConstraint("tenantId", "ownerId", "slug", name="JarvisAgentConfig_scope_slug_key"),
+        Index("JarvisAgentConfig_scope_enabled_idx", "tenantId", "ownerId", "isEnabled"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    slug: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    instructions: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    allowedCapabilitiesJson: Mapped[list[str]] = mapped_column(
+        "allowedCapabilitiesJson", JSONB, default=list, nullable=False
+    )
+    memoryScope: Mapped[str] = mapped_column(
+        "memoryScope", String, default="owner_shared", nullable=False
+    )
+    preferredModelMode: Mapped[str] = mapped_column(
+        "preferredModelMode", String, default="auto", nullable=False
+    )
+    browserProfileId: Mapped[str | None] = mapped_column("browserProfileId", String, nullable=True)
+    scheduleRef: Mapped[str | None] = mapped_column("scheduleRef", String, nullable=True)
+    isEnabled: Mapped[bool] = mapped_column("isEnabled", Boolean, default=True, nullable=False)
+    isBuiltin: Mapped[bool] = mapped_column("isBuiltin", Boolean, default=False, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class RoutineOccurrence(Base):
+    """Unique per-schedule occurrence dedupe ledger for durable cron routines."""
+
+    __tablename__ = "RoutineOccurrence"
+    __table_args__ = (
+        Index(
+            "RoutineOccurrence_scope_sched_idx",
+            "tenantId",
+            "ownerId",
+            "scheduleId",
+            "scheduledForUtc",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    scheduleId: Mapped[str] = mapped_column("scheduleId", String, nullable=False)
+    occurrenceKey: Mapped[str] = mapped_column("occurrenceKey", String, unique=True, nullable=False)
+    scheduledForUtc: Mapped[datetime] = mapped_column(
+        "scheduledForUtc", DateTime(timezone=True), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
+    runId: Mapped[str | None] = mapped_column("runId", String, nullable=True)
+    errorCode: Mapped[str | None] = mapped_column("errorCode", String, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    finishedAt: Mapped[datetime | None] = mapped_column(
+        "finishedAt", DateTime(timezone=True), nullable=True
     )

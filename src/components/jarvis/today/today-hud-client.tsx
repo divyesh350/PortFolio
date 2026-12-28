@@ -137,9 +137,9 @@ export function TodayHudClient() {
         )}
         {/* Pending Approvals Banner (when any exist) */}
         {reviewProposals.length > 0 ? (
-          <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
+          <section className="rounded-xl border border-cd-warn/40 bg-cd-surface/85 p-3 backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
+              <span className="font-mono text-3xs tracking-label text-cd-warn uppercase">
                 Approvals required ({pendingApprovals.length})
               </span>
               {pendingApprovals.length > 1 &&

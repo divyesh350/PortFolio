@@ -22,6 +22,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import psycopg
@@ -64,39 +65,66 @@ from app.services.telemetry_bus import start_run
 logger = logging.getLogger(__name__)
 
 
+async def _iter_active_scopes(
+    maker: Any, *, filter_expr: Any | None = None
+) -> list[tuple[str, str]]:
+    """Return distinct active (tenantId, ownerId) pairs from JarvisSettings."""
+    from app.db.models.jarvis import JarvisSettings
+
+    async with maker() as session:
+        query = select(JarvisSettings.tenantId, JarvisSettings.ownerId).where(
+            JarvisSettings.quarantineReason.is_(None)
+        )
+        if filter_expr is not None:
+            query = query.where(filter_expr)
+        rows = (await session.execute(query)).all()
+    seen: set[tuple[str, str]] = set()
+    scopes: list[tuple[str, str]] = []
+    for tid, oid in rows:
+        if tid and oid and (tid, oid) not in seen:
+            seen.add((tid, oid))
+            scopes.append((str(tid), str(oid)))
+    return scopes
+
+
 async def _scheduled_job_scout(redis_client: Redis | None = None) -> None:
+    from app.core.utils import AccountScope, account_context, scope_redis_key
     from app.services.job_workflow import assess_candidate_readiness, discover_and_rank_jobs
 
     if redis_client is None:
         return
-    key = "jarvis:scout"
-    if await redis_client.get(key) not in ("1", b"1"):
-        return
+    maker = get_db_manager().get_active_session_maker()
+    scopes = await _iter_active_scopes(maker)
     today = datetime.now(UTC).date()
-    if not await redis_client.set(f"{key}:{today}", "1", nx=True, ex=172800):
-        return
-    result = "Search interrupted"
-    try:
-        maker = get_db_manager().get_active_session_maker()
-        async with maker() as db:
-            ready = await assess_candidate_readiness(db)
-            roles = ready["targetRoles"]
-            cities = ready["preferredLocations"]
-            gaps = ready["missingCoreFields"] + ready["missingPreferenceFields"]
-            if gaps or not roles or not cities:
-                result = "Profile incomplete: " + ", ".join(gaps)
-                return
-            slot = today.toordinal()
-            outcome = await discover_and_rank_jobs(
-                db,
-                role_query=roles[slot % len(roles)],
-                location_query=cities[(slot // len(roles)) % len(cities)],
-                limit=5,
-            )
-            count = len(outcome.get("jobs") or [])
-            result = f"{count} matches" if outcome.get("ok") else "Search unavailable"
-    finally:
-        await redis_client.set(f"{key}:last", f"{today} · {result}")
+    for tenant, owner in scopes:
+        scope = AccountScope(tenant_id=tenant, owner_id=owner)
+        key = scope_redis_key(scope, "jarvis:scout")
+        if await redis_client.get(key) not in ("1", b"1"):
+            continue
+        if not await redis_client.set(f"{key}:{today}", "1", nx=True, ex=172800):
+            continue
+        result = "Search interrupted"
+        try:
+            with account_context(tenant, owner):
+                async with maker() as db:
+                    ready = await assess_candidate_readiness(db)
+                    roles = ready["targetRoles"]
+                    cities = ready["preferredLocations"]
+                    gaps = ready["missingCoreFields"] + ready["missingPreferenceFields"]
+                    if gaps or not roles or not cities:
+                        result = "Profile incomplete: " + ", ".join(gaps)
+                        continue
+                    slot = today.toordinal()
+                    outcome = await discover_and_rank_jobs(
+                        db,
+                        role_query=roles[slot % len(roles)],
+                        location_query=cities[(slot // len(roles)) % len(cities)],
+                        limit=5,
+                    )
+                    count = len(outcome.get("jobs") or [])
+                    result = f"{count} matches" if outcome.get("ok") else "Search unavailable"
+        finally:
+            await redis_client.set(f"{key}:last", f"{today} · {result}")
 
 
 async def _scheduled_storage_guard(redis_client: Redis | None = None) -> None:
@@ -173,86 +201,93 @@ async def _scheduled_b2_backup(redis_client: Redis | None = None) -> None:
 
 
 async def _scheduled_research_archive(redis_client: Redis | None = None) -> None:
+    from app.core.utils import AccountScope, account_context, scope_redis_key
     from app.services.research_archive import classify_archive_error
 
     maker = get_db_manager().get_active_session_maker()
     settings = get_settings()
-    try:
-        async with maker() as session:
-            await sync_next_research_note(session, settings.obsidian_vault_path)
-    except (SQLAlchemyError, OSError, RuntimeError, ValueError) as exc:
-        kind = classify_archive_error(exc)
-        logger.warning("Research archive pending: %s", kind)
-        if redis_client is not None and kind == "integrity":
-            backoff_key = "jarvis:research_archive:integrity_backoff"
-            try:
-                count = await redis_client.incr(backoff_key)
-                if count == 1:
-                    await redis_client.expire(backoff_key, 300)
-                if count > 8:
-                    logger.error(
-                        "Research archive integrity failures exceeded backoff; check Obsidian index scope"
-                    )
-            except (OSError, RuntimeError):
-                pass
+    for tenant, owner in await _iter_active_scopes(maker):
+        scope = AccountScope(tenant_id=tenant, owner_id=owner)
+        try:
+            with account_context(tenant, owner):
+                async with maker() as session:
+                    await sync_next_research_note(session, settings.obsidian_vault_path)
+        except (SQLAlchemyError, OSError, RuntimeError, ValueError) as exc:
+            kind = classify_archive_error(exc)
+            logger.warning("Research archive pending: %s", kind)
+            if redis_client is not None and kind == "integrity":
+                backoff_key = scope_redis_key(scope, "jarvis:research_archive:integrity_backoff")
+                try:
+                    count = await redis_client.incr(backoff_key)
+                    if count == 1:
+                        await redis_client.expire(backoff_key, 300)
+                    if count > 8:
+                        logger.error(
+                            "Research archive integrity failures exceeded backoff; check Obsidian index scope"
+                        )
+                except (OSError, RuntimeError):
+                    pass
 
 
 async def _scheduled_gmail_delivery(redis_client: Redis | None = None) -> None:
+    from app.core.utils import account_context
+
     maker = get_db_manager().get_active_session_maker()
-    try:
-        async with maker() as session:
-            await recover_abandoned_gmail(session)
-            await dispatch_queued_gmail(session, redis_client)
-    except (SQLAlchemyError, OSError, RuntimeError) as exc:
-        logger.error("Scheduled Gmail delivery failed: %s", type(exc).__name__)
+    for tenant, owner in await _iter_active_scopes(maker):
+        try:
+            with account_context(tenant, owner):
+                async with maker() as session:
+                    await recover_abandoned_gmail(session)
+                    await dispatch_queued_gmail(session, redis_client)
+        except (SQLAlchemyError, OSError, RuntimeError) as exc:
+            logger.error("Scheduled Gmail delivery failed: %s", type(exc).__name__)
 
 
 async def _scheduled_gmail_monitor(redis_client: Redis | None = None) -> None:
+    from app.core.utils import account_context
+
     maker = get_db_manager().get_active_session_maker()
     try:
-        async with maker() as session:
-            from app.core.utils import account_context
-
-            enabled = (
-                await session.execute(
-                    select(JarvisSettings.tenantId, JarvisSettings.ownerId).where(
-                        JarvisSettings.gmailMonitorEnabled.is_(True),
-                        JarvisSettings.quarantineReason.is_(None),
-                    )
-                )
-            ).all()
-        for tenant, owner in enabled:
-            if tenant and owner:
-                with account_context(tenant, owner):
-                    async with maker() as session:
-                        await sync_and_triage_gmail(session, redis_client, max_messages=10)
+        scopes = await _iter_active_scopes(
+            maker, filter_expr=JarvisSettings.gmailMonitorEnabled.is_(True)
+        )
+        for tenant, owner in scopes:
+            with account_context(tenant, owner):
+                async with maker() as session:
+                    await sync_and_triage_gmail(session, redis_client, max_messages=10)
     except (SQLAlchemyError, httpx.HTTPError, OSError, RuntimeError) as exc:
         logger.error("Scheduled Gmail monitor failed: %s", exc)
 
 
 async def _scheduled_proactive_tick(redis_client: Redis | None = None) -> None:
+    from app.core.utils import account_context
     from app.services.proactive_assistant import run_proactive_tick
 
     maker = get_db_manager().get_active_session_maker()
-    try:
-        async with maker() as session:
-            await run_proactive_tick(session, redis_client)
-    except (SQLAlchemyError, httpx.HTTPError, OSError, RuntimeError) as exc:
-        logger.error("Scheduled proactive assistant tick failed: %s", exc)
+    for tenant, owner in await _iter_active_scopes(maker):
+        try:
+            with account_context(tenant, owner):
+                async with maker() as session:
+                    await run_proactive_tick(session, redis_client)
+        except (SQLAlchemyError, httpx.HTTPError, OSError, RuntimeError) as exc:
+            logger.error("Scheduled proactive assistant tick failed: %s", exc)
 
 
 async def _scheduled_task_review_recovery() -> None:
+    from app.core.utils import account_context
     from app.services.approvals.task_review_graph import recover_pending_task_reviews
     from app.services.feature_flags import langgraph_task_review_enabled
 
     if not langgraph_task_review_enabled():
         return
     maker = get_db_manager().get_active_session_maker()
-    try:
-        async with maker() as session:
-            await recover_pending_task_reviews(session)
-    except (SQLAlchemyError, OSError, RuntimeError) as exc:
-        logger.error("Scheduled task review recovery failed: %s", type(exc).__name__)
+    for tenant, owner in await _iter_active_scopes(maker):
+        try:
+            with account_context(tenant, owner):
+                async with maker() as session:
+                    await recover_pending_task_reviews(session)
+        except (SQLAlchemyError, OSError, RuntimeError) as exc:
+            logger.error("Scheduled task review recovery failed: %s", type(exc).__name__)
 
 
 @asynccontextmanager
@@ -385,7 +420,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     """Construct the FastAPI application instance."""
-    from app.core.request_middleware import RedactingAccessLogFilter, RequestIdMiddleware
+    from app.core.request_middleware import (
+        CsrfOriginMiddleware,
+        RedactingAccessLogFilter,
+        RequestIdMiddleware,
+    )
 
     logging.getLogger("uvicorn.access").addFilter(RedactingAccessLogFilter())
     application = FastAPI(
@@ -393,6 +432,7 @@ def create_app() -> FastAPI:
         version="1.0.0",
         lifespan=lifespan,
     )
+    application.add_middleware(CsrfOriginMiddleware)
     application.add_middleware(RequestIdMiddleware)
     # Core
     application.include_router(health_router)

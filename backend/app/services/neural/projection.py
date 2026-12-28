@@ -139,6 +139,7 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
             data.get("results")
             or data.get("webLeads")
             or data.get("leadsWithoutWebsite")
+            or data.get("places")
             or data.get("papers")
             or data.get("tools")
         )

@@ -134,6 +134,33 @@ class Settings(BaseSettings):
     jarvis_host: str = Field(default="jarvis.mezudion.com", alias="JARVIS_HOST")
     cookie_domain: str = Field(default="", alias="COOKIE_DOMAIN")
 
+    # JARVIS 2.0 Agent-First Runtime settings (defaults preserve v1 behavior)
+    jarvis_agent_runtime: str = Field(default="v1", alias="JARVIS_AGENT_RUNTIME")
+    jarvis_agent_v2_shadow: bool = Field(default=False, alias="JARVIS_AGENT_V2_SHADOW")
+    jarvis_agent_max_foreground_seconds: int = Field(
+        default=30, ge=5, le=120, alias="JARVIS_AGENT_MAX_FOREGROUND_SECONDS"
+    )
+    jarvis_agent_max_background_seconds: int = Field(
+        default=600, ge=30, le=3600, alias="JARVIS_AGENT_MAX_BACKGROUND_SECONDS"
+    )
+    jarvis_agent_max_steps: int = Field(default=32, ge=4, le=128, alias="JARVIS_AGENT_MAX_STEPS")
+    jarvis_agent_max_tool_calls: int = Field(
+        default=24, ge=2, le=100, alias="JARVIS_AGENT_MAX_TOOL_CALLS"
+    )
+    jarvis_agent_max_background_concurrency: int = Field(
+        default=2, ge=1, le=8, alias="JARVIS_AGENT_MAX_BACKGROUND_CONCURRENCY"
+    )
+    jarvis_agent_max_attempts: int = Field(
+        default=3, ge=1, le=10, alias="JARVIS_AGENT_MAX_ATTEMPTS"
+    )
+    jarvis_task_heartbeat_seconds: int = Field(
+        default=15, ge=5, le=120, alias="JARVIS_TASK_HEARTBEAT_SECONDS"
+    )
+    jarvis_event_retention_days: int = Field(
+        default=14, ge=1, le=90, alias="JARVIS_EVENT_RETENTION_DAYS"
+    )
+    jarvis_composio_enabled: bool = Field(default=False, alias="JARVIS_COMPOSIO_ENABLED")
+
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""
         return to_asyncpg_url(self.database_url)

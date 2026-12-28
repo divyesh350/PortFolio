@@ -509,6 +509,51 @@ async def scrape_website_deep(
     }
 
 
+_DIRECTORY_AND_SOCIAL_DOMAINS: tuple[str, ...] = (
+    "facebook.com",
+    "instagram.com",
+    "justdial.com",
+    "indiamart.com",
+    "wa.me",
+    "linktr.ee",
+    "linkedin.com",
+    "zomato.com",
+    "swiggy.com",
+    "magicpin.in",
+    "sulekha.com",
+    "practo.com",
+    "yelp.com",
+    "tripadvisor.com",
+    "tripadvisor.in",
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "urbancompany.com",
+    "bookmyshow.com",
+    "eazydiner.com",
+    "dineout.co.in",
+    "google.com",
+    "goo.gl",
+)
+
+_NON_BUSINESS_PLACE_TYPES: frozenset[str] = frozenset(
+    {
+        "locality",
+        "sublocality",
+        "sublocality_level_1",
+        "sublocality_level_2",
+        "political",
+        "neighborhood",
+        "route",
+        "postal_code",
+        "country",
+        "administrative_area_level_1",
+        "administrative_area_level_2",
+        "administrative_area_level_3",
+    }
+)
+
+
 def classify_listing(url: str | None) -> str:
     try:
         parsed = urlparse(url or "")
@@ -517,20 +562,21 @@ def classify_listing(url: str | None) -> str:
         return "unknown"
     if not host or parsed.scheme not in ("http", "https"):
         return "unknown"
-    if any(
-        host == d or host.endswith("." + d)
-        for d in (
-            "facebook.com",
-            "instagram.com",
-            "justdial.com",
-            "indiamart.com",
-            "wa.me",
-            "linktr.ee",
-            "linkedin.com",
-        )
-    ):
+    if any(host == d or host.endswith("." + d) for d in _DIRECTORY_AND_SOCIAL_DOMAINS):
         return "social_or_directory"
     return "website_listed"
+
+
+def _is_valid_business_place(place: dict[str, Any]) -> bool:
+    """Reject closed businesses and pure geographic localities (AUD-02)."""
+    status = str(place.get("businessStatus") or "").upper()
+    if status in {"CLOSED_PERMANENTLY", "CLOSED_TEMPORARILY"}:
+        return False
+    types = {str(t).lower() for t in (place.get("types") or []) if t}
+    primary = str(place.get("primaryType") or "").lower()
+    if primary in _NON_BUSINESS_PLACE_TYPES:
+        return False
+    return not (types and types.issubset(_NON_BUSINESS_PLACE_TYPES))
 
 
 async def find_businesses_without_website(
@@ -567,8 +613,9 @@ async def find_businesses_without_website(
                         "X-Goog-FieldMask": (
                             "places.id,places.displayName,places.formattedAddress,"
                             "places.nationalPhoneNumber,places.websiteUri,places.rating,"
-                            "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,"
-                            "nextPageToken"
+                            "places.userRatingCount,places.googleMapsUri,"
+                            "places.primaryTypeDisplayName,places.primaryType,"
+                            "places.types,places.businessStatus,nextPageToken"
                         ),
                     },
                     json=body,
@@ -581,6 +628,8 @@ async def find_businesses_without_website(
                 payload = resp.json()
                 for place in payload.get("places", []):
                     if place.get("id") and place["id"] in seen:
+                        continue
+                    if not _is_valid_business_place(place):
                         continue
                     seen.add(place.get("id"))
                     item = {
@@ -595,6 +644,9 @@ async def find_businesses_without_website(
                         "websiteUri": place.get("websiteUri") or None,
                     }
                     item["websiteStatus"] = classify_listing(item["websiteUri"])
+                    item["websiteVerificationStatus"] = (
+                        "not_listed" if not item["websiteUri"] else item["websiteStatus"]
+                    )
                     if item["websiteStatus"] != "website_listed":
                         leads_without_site.append(item)
                     else:

@@ -244,11 +244,21 @@ async def realtime_tts_ws(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> None:
     """Duplex live-call WebSocket: audio/text turns -> STT -> Orchestrator -> Fish/ElevenLabs TTS stream."""
-    if _authorize_ws(websocket) is None:
+    ws_admin = _authorize_ws(websocket)
+    if ws_admin is None:
         await websocket.close(code=4401)
         return
-    await websocket.accept()
     redis_client = getattr(websocket.app.state, "redis", None)
+    sid = getattr(ws_admin, "sid", None)
+    if redis_client is not None and sid:
+        with contextlib.suppress(Exception):
+            if await redis_client.get(f"revoked:sid:{sid}"):
+                await websocket.close(code=4401)
+                return
+    from app.core.utils import account_context, resolve_account_scope, scope_redis_key
+
+    ws_scope = resolve_account_scope(ws_admin)
+    await websocket.accept()
     svc = VoiceService(db, redis_client)
     active_task: asyncio.Task[None] | None = None
     cancel_event = asyncio.Event()
@@ -316,7 +326,8 @@ async def realtime_tts_ws(
         session_id = str(msg.get("sessionId") or "").strip() or None
         try:
             if turn_id:
-                cached = await redis_get_str(redis_client, f"jarvis:voice:turn:idemp:{turn_id}")
+                idemp_key = scope_redis_key(ws_scope, f"jarvis:voice:turn:idemp:{turn_id}")
+                cached = await redis_get_str(redis_client, idemp_key)
                 if cached:
                     with contextlib.suppress(json.JSONDecodeError, TypeError):
                         parsed = json.loads(cached)
@@ -443,19 +454,20 @@ async def realtime_tts_ws(
                 "Voice transcription ready elapsed_ms=%d",
                 int((time.monotonic() - turn_started) * 1000),
             )
-            turn_res = await run_neural_turn(
-                db,
-                redis_client,
-                prompt=transcript,
-                save_messages=bool(msg.get("saveMessages", True)),
-                agent_id=str(msg.get("agentId") or "auto"),
-                provider_override=msg.get("providerOverride"),
-                model_override=msg.get("modelOverride"),
-                session_id=session_id,
-                disconnect_check=_is_cancelled,
-                on_reply_ready=_start_speech,
-                voice_mode=True,
-            )
+            with account_context(ws_scope.tenant_id, ws_scope.owner_id):
+                turn_res = await run_neural_turn(
+                    db,
+                    redis_client,
+                    prompt=transcript,
+                    save_messages=bool(msg.get("saveMessages", True)),
+                    agent_id=str(msg.get("agentId") or "auto"),
+                    provider_override=msg.get("providerOverride"),
+                    model_override=msg.get("modelOverride"),
+                    session_id=session_id,
+                    disconnect_check=_is_cancelled,
+                    on_reply_ready=_start_speech,
+                    voice_mode=True,
+                )
             if cancel_event.is_set() or turn_res.get("cancelled"):
                 return
             last_reply = str(turn_res.get("reply") or "")
@@ -468,7 +480,7 @@ async def realtime_tts_ws(
             if turn_id:
                 await redis_set_str(
                     redis_client,
-                    f"jarvis:voice:turn:idemp:{turn_id}",
+                    scope_redis_key(ws_scope, f"jarvis:voice:turn:idemp:{turn_id}"),
                     json.dumps(turn_payload, default=str),
                     ex=600,
                 )
@@ -493,16 +505,16 @@ async def realtime_tts_ws(
                             "ttsFailed": True,
                         }
                     )
-        except Exception as exc:
+        except Exception:
             if not cancel_event.is_set():
                 with contextlib.suppress(Exception):
                     await websocket.send_json(
                         {
                             "type": "error",
-                            "detail": str(exc),
+                            "detail": "Voice turn failed. Retry or continue in text chat.",
                             "reply": last_reply,
                             "turnId": turn_id,
-                            "ttsFailed": True,
+                            "ttsFailed": False,
                         }
                     )
 

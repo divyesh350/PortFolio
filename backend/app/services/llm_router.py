@@ -559,6 +559,10 @@ async def select_candidate_models(
         for m in pool
         if not await _is_in_cooldown(redis_client, m.provider, m.model_id)
         and not await _is_in_cooldown(redis_client, m.provider, "*")
+        and (
+            redis_client is None
+            or await provider_has_tpm_headroom(redis_client, m.provider, m.model_id)
+        )
     ]
     prefs = (
         TASK_PROFILES[task_type][0]
@@ -809,6 +813,7 @@ async def _invoke_gemini(
     temperature: float = 0.25,
     on_token: Callable[[str], Awaitable[None]] | None = None,
     json_schema: dict[str, Any] | None = None,
+    timeout_s: float = 8.0,
 ) -> dict[str, Any]:
     contents: list[dict[str, Any]] = []
     for m in messages:
@@ -860,7 +865,7 @@ async def _invoke_gemini(
         )
         chunks: list[str] = []
         async with client.stream(
-            "POST", stream_url, headers={"x-goog-api-key": api_key}, json=body, timeout=8.0
+            "POST", stream_url, headers={"x-goog-api-key": api_key}, json=body, timeout=timeout_s
         ) as resp:
             resp.raise_for_status()
             async for raw_line in resp.aiter_lines():
@@ -885,7 +890,7 @@ async def _invoke_gemini(
         return {"text": "".join(chunks).strip(), "tool_calls": [], "streamed": bool(chunks)}
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
-    resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=8.0)
+    resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=timeout_s)
     resp.raise_for_status()
     data = resp.json()
 
@@ -925,6 +930,7 @@ async def _invoke_anthropic(
     tool_choice: str | dict[str, Any] | None = None,
     max_tokens: int = 1200,
     temperature: float = 0.25,
+    timeout_s: float = 8.0,
 ) -> dict[str, Any]:
     anth_msgs = [
         {
@@ -959,7 +965,7 @@ async def _invoke_anthropic(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
         json=body,
-        timeout=8.0,
+        timeout=timeout_s,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -1133,7 +1139,7 @@ async def call_llm(
             user_text = user_text[:keep]
         return sys_text, user_text, hist
 
-    for spec in candidates[:4]:
+    for spec in candidates[:6]:
         if time.monotonic() >= deadline:
             break
         if await _is_in_cooldown(redis_client, spec.provider, "*"):
@@ -1192,6 +1198,7 @@ async def call_llm(
                             temperature=eff_temp,
                             on_token=track_token if on_token else None,
                             json_schema=json_schema,
+                            timeout_s=http_timeout,
                         )
                     elif spec.provider == "anthropic":
                         res = await _invoke_anthropic(
@@ -1203,6 +1210,7 @@ async def call_llm(
                             tool_choice=tool_choice,
                             max_tokens=eff_max_tokens,
                             temperature=eff_temp,
+                            timeout_s=http_timeout,
                         )
                     else:
                         extra = (

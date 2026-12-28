@@ -196,13 +196,24 @@ async def materialize_skill_from_proposal(
     instructions = str(p.get("instructions") or description)
     preferred_agent = str(p.get("preferredAgent") or "auto")
 
-    scope = resolve_account_scope()
+    from app.core.utils import AccountScope
+
+    fallback_scope = resolve_account_scope()
+    scope = AccountScope(
+        tenant_id=proposal.tenantId or fallback_scope.tenant_id,
+        owner_id=proposal.ownerId or fallback_scope.owner_id,
+    )
     existing = await load_owned_skill_by_slug(db, slug, scope)
     if existing is not None:
         slug = f"{slug}-{datetime.now(UTC).strftime('%H%M')}"
 
     vault_root = get_settings().obsidian_vault_path
-    rel_path = f"90-Skills/{slug}/SKILL.md"
+    if scope.tenant_id == "default" and scope.owner_id == "default":
+        rel_path = f"90-Skills/{slug}/SKILL.md"
+    else:
+        safe_tid = _slugify(scope.tenant_id)
+        safe_oid = _slugify(scope.owner_id)
+        rel_path = f"90-Skills/{safe_tid}/{safe_oid}/{slug}/SKILL.md"
     abs_path = vault_service.resolve_safe_vault_path(vault_root, rel_path)
     abs_path.parent.mkdir(parents=True, exist_ok=True)
     md_content = (
@@ -227,7 +238,7 @@ async def materialize_skill_from_proposal(
             defaultModel="auto",
             defaultEffort="medium",
             outputKind="markdown",
-            requiresApproval=False,
+            requiresApproval=bool(p.get("requiresApproval", True)),
             isPinnedToDeck=True,
             lifecycleStage="testing",
             discoveredFrom=str(p.get("discoveredFrom") or "chat_synthesis")[:200],

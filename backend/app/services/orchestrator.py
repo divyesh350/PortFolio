@@ -3424,16 +3424,25 @@ async def run_neural_turn(
                 try_embedding=False,
             )
 
-        # Off-path skill suggestion: enqueue instead of blocking HTTP reply
+        # Off-path skill suggestion: honor save_messages and explicit WritePolicy denials,
+        # and always pass explicit (tenant_id, owner_id) into the worker job (AUD-07).
+        from app.services.agent_runtime.policy import (
+            extract_turn_prohibitions,
+            side_effect_allowed,
+        )
+
+        turn_policy = extract_turn_prohibitions(clean_prompt)
         has_substantial = any(
             k in compact_outputs for k in ("research", "notes", "browser", "proposals")
         )
         if (
-            not ack_active
+            save_messages
+            and not ack_active
             and not listening_suppress_memory
             and not is_temporary
             and memory_enabled
             and not no_write
+            and side_effect_allowed(turn_policy, "skill_suggestion")
             and len(clean_prompt) >= 18
             and (len(active_agents) >= 2 or has_substantial)
         ):
@@ -3444,6 +3453,8 @@ async def run_neural_turn(
                 compact_outputs,
                 handle.run.id,
                 session_id,
+                active_scope.tenant_id,
+                active_scope.owner_id,
             )
         skill_suggestion = None
 

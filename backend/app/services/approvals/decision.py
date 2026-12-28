@@ -44,9 +44,6 @@ async def decide_proposal_with_side_effect(
     if action not in ("approve", "reject"):
         raise HTTPException(400, "Invalid proposal decision.")
     proposal_id = proposal.id
-    if proposal.kind == "browser_apply_submit":
-        return await decide_submission(db, redis_client, proposal_id, action)
-
     proposal = await lock_proposal(db, proposal_id)
     if proposal is None:
         raise HTTPException(404, "Proposal not found.")
@@ -108,14 +105,49 @@ async def decide_proposal_with_side_effect(
         "finance_crud",
         "skill_create",
         "gmail_send",
+        "browser_apply_submit",
     }
     if action == "approve" and kind not in supported:
         raise HTTPException(422, "This proposal cannot be executed.")
+    if kind == "browser_apply_submit":
+        if action == "approve":
+            await mark_operation_dispatching(db, operation)
+        else:
+            operation.status = "cancelled"
+        proposal.decidedBy = proposal.actorId or proposal.ownerId
+        if action == "approve":
+            proposal.approvedAt = now
+        submit_res = await decide_submission(db, redis_client, proposal_id, action)
+        if action == "approve":
+            if submit_res.get("success"):
+                await mark_operation_succeeded(db, operation, receipt=submit_res)
+            else:
+                await mark_operation_failed(
+                    db, operation, error_code="browser_submit_failed", receipt=submit_res
+                )
+        await mark_thread_resume_pending(
+            db,
+            proposal=proposal,
+            decision_id=str(idempotency_key or operation.operationKey or proposal.id),
+        )
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
+        return submit_res
     proposal.resolvedAt = now
+    proposal.decidedBy = proposal.actorId or proposal.ownerId
+    if action == "approve":
+        proposal.approvedAt = now
     if action == "approve" and kind == "gmail_send":
         proposal.status = "queued"
         proposal.executionReceipt = {"action": "approve", "status": "queued", "attempts": 0}
         await mark_operation_dispatching(db, operation)
+        await mark_thread_resume_pending(
+            db,
+            proposal=proposal,
+            decision_id=str(idempotency_key or operation.operationKey or proposal.id),
+        )
         if commit:
             await db.commit()
         else:
@@ -126,6 +158,11 @@ async def decide_proposal_with_side_effect(
     if action == "reject":
         proposal.executionReceipt = {"action": "reject", "status": "rejected"}
         operation.status = "cancelled"
+        await mark_thread_resume_pending(
+            db,
+            proposal=proposal,
+            decision_id=str(idempotency_key or operation.operationKey or proposal.id),
+        )
     elif action == "approve":
         await mark_operation_dispatching(db, operation)
 
@@ -153,6 +190,8 @@ async def decide_proposal_with_side_effect(
                 if parsed is None:
                     raise ValueError("Enter an amount in rupees")
                 entry = FinanceEntry(
+                    tenantId=proposal.tenantId,
+                    ownerId=proposal.ownerId,
                     amount=parsed.rupees,
                     amountPaise=parsed.paise,
                     type=str(payload.get("type") or "expense"),

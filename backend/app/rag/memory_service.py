@@ -64,7 +64,7 @@ VALID_STATUSES = frozenset(
         "forgotten",
     }
 )
-RECALLABLE_STATUSES = ("saved", "confirmed")
+RECALLABLE_STATUSES = ("saved", "confirmed", "ready")
 
 _SECRET_RE = re.compile(
     r"(?:"
@@ -763,6 +763,8 @@ async def _is_tombstoned(
     subject_key: str | None = None,
     source_message_id: str | None = None,
     session_id: str | None = None,
+    memory_id: str | None = None,
+    topic: str | None = None,
     item_created_at: datetime | None = None,
 ) -> bool:
     """Return True if a durable deletion tombstone blocks writing/resurrecting this item."""
@@ -778,6 +780,14 @@ async def _is_tombstoned(
     if session_id:
         clauses.append(
             (MemoryTombstone.scope == "session") & (MemoryTombstone.targetKey == session_id)
+        )
+    if memory_id:
+        clauses.append(
+            (MemoryTombstone.scope == "memory") & (MemoryTombstone.targetKey == memory_id)
+        )
+    if topic:
+        clauses.append(
+            (MemoryTombstone.scope == "topic") & (MemoryTombstone.targetKey == topic.lower())
         )
     if not clauses:
         return False

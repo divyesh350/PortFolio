@@ -250,9 +250,12 @@ async def issue_thread_for_proposal(
         or str(payload.get("operation") or "") != "create"
     ):
         return None
-    scope = resolve_account_scope()
+    scope = AccountScope(
+        tenant_id=proposal.tenantId or resolve_account_scope().tenant_id,
+        owner_id=proposal.ownerId or resolve_account_scope().owner_id,
+    )
     thread = JarvisWorkflowThread(
-        threadId=secrets.token_urlsafe(24),
+        threadId=f"task_review:{scope.tenant_id}:{scope.owner_id}:{secrets.token_urlsafe(18)}",
         tenantId=scope.tenant_id,
         ownerId=scope.owner_id,
         sessionId=proposal.sessionId,

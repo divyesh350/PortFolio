@@ -29,7 +29,11 @@ jobs:
       - name: TypeScript typecheck
         run: pnpm typecheck
       - name: Unit & eval suites
-        run: pnpm test:evals && pnpm test && pnpm test:e2e
+        run: pnpm test:evals && pnpm test && node --test tests/personal-chrome.test.mjs && pnpm test:e2e
+      - name: Production Next.js build
+        env:
+          NEXT_STANDALONE: "1"
+        run: pnpm build
 
   backend:
     name: Backend (FastAPI / Ruff / Pytest)
@@ -48,9 +52,19 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 10
     env:
       AUTH_SECRET: jarvis-ci-ephemeral-secret-32chars
       JARVIS_TEST_POSTGRES_URL: postgresql+asyncpg://jarvis:jarvis@localhost:5432/jarvis
+      REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

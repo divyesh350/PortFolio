@@ -29,6 +29,7 @@ router = APIRouter()
 class MessageCreate(BaseModel):
     role: str
     content: str
+    sessionId: str | None = None
     metadata: dict[str, Any] | None = None
 
 
@@ -331,10 +332,27 @@ async def list_messages(
 @router.post("/messages")
 async def create_message(
     payload: MessageCreate,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
+    session_id = getattr(payload, "sessionId", None)
+    if session_id:
+        owned_session = (
+            await db.execute(
+                select(JarvisChatSession.id).where(
+                    JarvisChatSession.id == session_id,
+                    JarvisChatSession.tenantId == scope.tenant_id,
+                    JarvisChatSession.ownerId == scope.owner_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if owned_session is None:
+            raise HTTPException(status_code=404, detail="Chat session not found")
     msg = JarvisMessage(
+        tenantId=scope.tenant_id,
+        ownerId=scope.owner_id,
+        sessionId=session_id,
         role=payload.role,
         content=payload.content,
         metadataJson=payload.metadata,
@@ -344,6 +362,7 @@ async def create_message(
     await db.refresh(msg)
     return {
         "id": msg.id,
+        "sessionId": msg.sessionId,
         "role": msg.role,
         "content": msg.content,
         "metadata": msg.metadataJson,
