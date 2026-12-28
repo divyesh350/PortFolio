@@ -2,6 +2,7 @@
 
 from uuid import NAMESPACE_URL, uuid5
 
+from app.core.utils import account_context
 from app.services.agent_runtime.broker import InMemoryReceiptStore, ToolRegistry
 from app.services.agent_runtime.context import load_prompt
 from app.services.agent_runtime.contracts import TurnRequest
@@ -71,22 +72,23 @@ async def direct_turn(
             }
         return {"outcome": "final", "final_text": reply}
 
-    result = await run_agent_turn(
-        run_id=run_id,
-        tenant_id=scope.tenant_id,
-        owner_id=scope.owner_id,
-        request=request,
-        registry=ToolRegistry(),
-        receipts=InMemoryReceiptStore(),
-        model_fn=decide,
-        thread=options.get("history"),
-        checkpointer=None if temporary else get_checkpointer(),
-        check_cancel=check_cancel,
-        db=db,
-        redis=redis,
-        max_steps=2,
-        max_tool_calls=0,
-    )
+    with account_context(scope.tenant_id, scope.owner_id):
+        result = await run_agent_turn(
+            run_id=run_id,
+            tenant_id=scope.tenant_id,
+            owner_id=scope.owner_id,
+            request=request,
+            registry=ToolRegistry(),
+            receipts=InMemoryReceiptStore(),
+            model_fn=decide,
+            thread=options.get("history"),
+            checkpointer=None if temporary else get_checkpointer(),
+            check_cancel=check_cancel,
+            db=db,
+            redis=redis,
+            max_steps=2,
+            max_tool_calls=0,
+        )
     return {
         **metadata,
         "text": result.reply,

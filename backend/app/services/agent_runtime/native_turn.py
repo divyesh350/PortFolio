@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime
 
 from app.core.config import get_settings
+from app.core.utils import account_context
 from app.services.agent_runtime.context import wrap_untrusted_data
 from app.services.agent_runtime.contracts import EvidenceRef, WritePolicy
 from app.services.agent_runtime.evidence import compute_evidence_hash, validate_response_claims
@@ -272,21 +273,24 @@ async def native_turn(
         ),
         checkpointer=eff_checkpointer,
     )
-    state = await graph.ainvoke(
-        {
-            "run_id": run_id,
-            "conversation_id": conversation_id or run_id,
-            "tenant_id": scope.tenant_id,
-            "owner_id": scope.owner_id,
-            "user_text": text,
-            "temporary": temporary,
-            "max_steps": max_steps,
-            "max_tool_calls": max_tool_calls,
-        },
-        config={
-            "configurable": {"thread_id": scoped_thread_id(scope.tenant_id, scope.owner_id, run_id)}
-        },
-    )
+    with account_context(scope.tenant_id, scope.owner_id):
+        state = await graph.ainvoke(
+            {
+                "run_id": run_id,
+                "conversation_id": conversation_id or run_id,
+                "tenant_id": scope.tenant_id,
+                "owner_id": scope.owner_id,
+                "user_text": text,
+                "temporary": temporary,
+                "max_steps": max_steps,
+                "max_tool_calls": max_tool_calls,
+            },
+            config={
+                "configurable": {
+                    "thread_id": scoped_thread_id(scope.tenant_id, scope.owner_id, run_id)
+                }
+            },
+        )
     outcome = state.get("outcome")
     runtime_state = (
         "failed"

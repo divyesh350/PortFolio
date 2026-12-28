@@ -5,10 +5,13 @@ from __future__ import annotations
 import contextlib
 import logging
 import secrets
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal, TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from sqlalchemy import select
@@ -171,6 +174,35 @@ def get_compiled_graph() -> Any:
     return GRAPH
 
 
+class ScopedAsyncPostgresSaver(AsyncPostgresSaver):
+    """AsyncPostgresSaver that binds transaction-local RLS scope per cursor checkout.
+
+    Migration 0030 enables FORCE ROW LEVEL SECURITY on checkpoints, checkpoint_blobs,
+    and checkpoint_writes. Without setting app.current_tenant_id / app.current_owner_id
+    on each pooled connection, writes for non-default accounts fail with RLS errors.
+    """
+
+    @asynccontextmanager
+    async def _cursor(self, *, pipeline: bool = False) -> AsyncGenerator[Any, None]:
+        from langgraph.checkpoint.postgres import _ainternal
+        from psycopg.rows import dict_row
+        from psycopg_pool import AsyncConnectionPool
+
+        from app.core.utils import get_current_owner_id, get_current_tenant_id
+
+        tid = get_current_tenant_id()
+        oid = get_current_owner_id()
+        lock = contextlib.nullcontext() if isinstance(self.conn, AsyncConnectionPool) else self.lock
+        async with lock, _ainternal.get_connection(self.conn) as conn, conn.transaction():
+            await conn.execute(
+                "SELECT set_config('app.current_tenant_id', %s, true), "
+                "set_config('app.current_owner_id', %s, true)",
+                (tid, oid),
+            )
+            async with conn.cursor(binary=True, row_factory=dict_row) as cur:
+                yield cur
+
+
 async def start_graph_runtime(
     database_url_sync: str,
     *,
@@ -187,7 +219,6 @@ async def start_graph_runtime(
         GRAPH = compile_task_review_graph(InMemorySaver())
         return
     try:
-        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
         from psycopg.rows import dict_row
         from psycopg_pool import AsyncConnectionPool
 
@@ -197,7 +228,7 @@ async def start_graph_runtime(
             open=False,
         )
         await POOL.open(wait=True, timeout=5.0)
-        CHECKPOINTER = AsyncPostgresSaver(POOL)
+        CHECKPOINTER = ScopedAsyncPostgresSaver(POOL)
         await CHECKPOINTER.setup()
         GRAPH = compile_task_review_graph(CHECKPOINTER)
     except Exception as exc:

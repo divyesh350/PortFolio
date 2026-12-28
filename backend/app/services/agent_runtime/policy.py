@@ -40,13 +40,15 @@ _NO_MEMORY_RE = re.compile(
     re.I,
 )
 _NO_SKILL_RE = re.compile(
-    r"\b(?:do\s+not|don'?t|never|no|skip|without)\s+"
-    r"(?:[a-z]+\s+){0,4}(?:create|suggest|offer|propose|make)\s+(?:any\s+)?skills?\b",
+    r"\b(?:do\s+not|don'?t|never|no|skip|without)\b[^.!?\n]{0,60}"
+    r"\b(?:create|suggest|offer|propose|make)\s+(?:any\s+)?skills?\b",
     re.I,
 )
 _NO_OTHER_WRITES_RE = re.compile(
-    r"\b(?:do\s+not|don'?t|never)\s+(?:modify|change|edit|touch|alter)\s+"
-    r"(?:any\s+)?(?:other\s+)?(?:data|records?|files?|settings?|notes?)\b",
+    r"\b(?:do\s+not|don'?t|never)\b[^.!?\n]{0,60}"
+    r"\b(?:modify|change|edit|touch|alter)\s+"
+    r"(?:any\s+)?(?:other\s+)?(?:my\s+|our\s+|the\s+)?"
+    r"(?:data|records?|files?|settings?|notes?)\b",
     re.I,
 )
 _NO_SEND_RE = re.compile(

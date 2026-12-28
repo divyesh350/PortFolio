@@ -76,7 +76,7 @@ def route_task(prompt: str) -> TaskSpec | None:
     if re.fullmatch(r"(?:run job scout|find jobs for me|find matching jobs)[.!]?", text, re.I):
         return "Job Scout", "Search saved job preferences"
     match = re.match(
-        r"^(?:/research|research in the background|do research on|research|"
+        r"^(?:/research|research in the background\s*[:,-]?|do research on|research|"
         r"background research on|search the web for|look up)\s+(.+)$",
         text,
         re.I | re.S,
@@ -88,6 +88,11 @@ def route_task(prompt: str) -> TaskSpec | None:
     return None
 
 
+_PREFIXED_BG_WHILE_RE = re.compile(
+    r"^(?P<bg>(?:research\s+in\s+the\s+background|in\s+the\s+background|background)\s*[:,-]\s*.+?)"
+    r"(?:[.!?;]\s+|\s+,\s*)(?:meanwhile|while|and\s+meanwhile)\s*[,:]?\s+(?P<lead>.+)$",
+    re.I | re.S,
+)
 _WHILE_INLINE_RE = re.compile(
     r"^(?P<bg>.+?)\s+in\s+the\s+background\s*,?\s+(?:while|meanwhile|and\s+meanwhile)\s+(?P<lead>.+)$",
     re.I | re.S,
@@ -129,6 +134,15 @@ def split_background_and_lead(prompt: str) -> tuple[list[TaskSpec], str | None]:
     )
     if leading:
         clean = f"{leading[2]} in the background while {leading[1]}"
+    prefixed_m = _PREFIXED_BG_WHILE_RE.match(clean)
+    if prefixed_m:
+        bg_part = prefixed_m.group("bg").strip(" .,;:")
+        lead_part = prefixed_m.group("lead").strip()
+        if not ACTION.search(_strip_prohibition_clauses(bg_part)):
+            tasks = route_tasks(bg_part)
+            if tasks:
+                return tasks, lead_part
+
     while_m = _WHILE_INLINE_RE.match(clean)
     if while_m:
         bg_part = while_m.group("bg").strip(" .,;:")
