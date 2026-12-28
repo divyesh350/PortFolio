@@ -28,6 +28,7 @@ Created: 2026-12-27
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import random
@@ -66,6 +67,11 @@ def load_config(path: str | Path) -> dict[str, Any]:
             f"Only '{ALLOWED_BASE_MODEL}' is approved as the base model; got '{base_model}'."
         )
     return cfg
+
+
+def _suppress_missing_unsloth() -> contextlib.AbstractContextManager[None]:
+    """Ignore ImportError/Exception when Unsloth is absent so HF+PEFT fallback runs."""
+    return contextlib.suppress(Exception)
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -253,6 +259,12 @@ def run_training(args: argparse.Namespace) -> dict[str, Any]:
             "existing_checkpoint": str(find_latest_checkpoint(output_dir)) if find_latest_checkpoint(output_dir) else None,
         }
 
+    import inspect
+
+    if not args.disable_unsloth:
+        with _suppress_missing_unsloth():
+            import unsloth  # noqa: F401  # Must import before transformers/peft for full patching
+
     from datasets import Dataset
     import torch
     from transformers import DataCollatorForSeq2Seq, Trainer, TrainingArguments
@@ -277,6 +289,20 @@ def run_training(args: argparse.Namespace) -> dict[str, Any]:
         else:
             print("[resume] No valid checkpoint found; starting fresh.")
 
+    eff_batch = max(1, int(tr["per_device_train_batch_size"]) * int(tr["gradient_accumulation_steps"]))
+    est_total_steps = (
+        int(tr["smoke_test_max_steps"])
+        if args.smoke_test
+        else max(1, (len(train_ds) // eff_batch) * int(tr["num_train_epochs"]))
+    )
+    warmup_ratio_val = float(tr["warmup_ratio"])
+    ta_params = inspect.signature(TrainingArguments.__init__).parameters
+    warmup_kwargs: dict[str, Any] = (
+        {"warmup_ratio": warmup_ratio_val}
+        if "warmup_ratio" in ta_params
+        else {"warmup_steps": max(1, round(est_total_steps * warmup_ratio_val))}
+    )
+
     training_args = TrainingArguments(
         output_dir=str(output_dir),
         num_train_epochs=1 if args.smoke_test else int(tr["num_train_epochs"]),
@@ -286,7 +312,7 @@ def run_training(args: argparse.Namespace) -> dict[str, Any]:
         gradient_accumulation_steps=int(tr["gradient_accumulation_steps"]),
         learning_rate=float(tr["learning_rate"]),
         lr_scheduler_type=tr["lr_scheduler_type"],
-        warmup_ratio=float(tr["warmup_ratio"]),
+        **warmup_kwargs,
         weight_decay=float(tr["weight_decay"]),
         fp16=bool(tr["fp16"]),
         bf16=bool(tr["bf16"]),
