@@ -52,8 +52,10 @@ _NO_OTHER_WRITES_RE = re.compile(
     re.I,
 )
 _NO_SEND_RE = re.compile(
-    r"\b(?:do\s+not|don'?t|never)\s+(?:[a-z]+\s+(?:or|and|,)\s+){0,3}"
-    r"(?:send|email|reply|post|message|submit|apply)\b",
+    r"(?:\b(?:do\s+not|don'?t|never)\s+(?:[a-z]+\s+(?:or|and|,)\s+){0,3}"
+    r"(?:send|email|reply|post|message|submit|apply|contact|outreach|reach\s+out)\b|"
+    r"\bno\s+(?:apply|applying|send|sending|email|emails|outreach|contact|contacting|submit)\b|"
+    r"\bapply\s+mat\s+karna\b)",
     re.I,
 )
 _NO_DELETE_RE = re.compile(

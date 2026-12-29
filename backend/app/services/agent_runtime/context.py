@@ -60,10 +60,16 @@ def assemble_v2_context(
     available_tools: list[dict[str, Any]] | None = None,
     policy: WritePolicy | None = None,
     now_utc: datetime | None = None,
+    max_tools: int = 12,
 ) -> dict[str, Any]:
-    """Build bounded, typed context snapshot without global mutable state."""
+    """Build bounded, typed context snapshot without global mutable state.
+
+    Tool manifests are capped at `max_tools` (pilot default 12) so large catalogs
+    never bloat prompts before dynamic discovery shortlisting runs.
+    """
     tz = ZoneInfo(timezone_name or "Asia/Kolkata")
     current = (now_utc or datetime.now(tz)).astimezone(tz)
+    bounded_tools = list(available_tools or [])[: max(0, int(max_tools))]
     return {
         "instructions": load_prompt(prompt_name),
         "asOf": current.isoformat(),
@@ -73,6 +79,6 @@ def assemble_v2_context(
         "thread": list(thread or [])[-24:],
         "priorConversations": list(prior_conversations or [])[:4],
         "activeTasks": list(active_tasks or [])[:8],
-        "availableTools": list(available_tools or []),
+        "availableTools": bounded_tools,
         "policy": (policy or WritePolicy()).model_dump(mode="json"),
     }

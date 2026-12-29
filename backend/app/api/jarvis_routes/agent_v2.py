@@ -39,11 +39,15 @@ from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisSkill
 from app.db.models.workflow import DurableTaskRun, JarvisAgentConfig
 from app.services.agent_runtime.contracts import TaskSpec, WritePolicy
+from app.services.agent_runtime.task_recall import build_progress_snapshot, search_scoped_tasks
 from app.services.agent_runtime.task_service import (
     cancel_task,
     create_task_transactionally,
     list_scoped_tasks,
+    pause_task,
     replay_events_after,
+    rerun_task,
+    resume_task,
 )
 from app.services.feature_flags import agent_runtime_version
 
@@ -62,6 +66,7 @@ _BUILTIN_AGENTS: tuple[dict[str, Any], ...] = (
 
 
 def _serialize_task(task: DurableTaskRun) -> dict[str, Any]:
+    snap = build_progress_snapshot(task)
     return {
         "id": task.id,
         "parentRunId": task.parentRunId,
@@ -69,10 +74,18 @@ def _serialize_task(task: DurableTaskRun) -> dict[str, Any]:
         "agentId": task.agentId or "general",
         "kind": task.kind,
         "title": task.title,
-        "state": "succeeded" if task.status == "completed" else task.status,
+        "state": snap["state"],
         "phase": task.phase,
         "attempt": int(task.attempt or 0),
         "maxAttempts": int(task.maxAttempts or 3),
+        "goalVersion": snap["goalVersion"],
+        "planRevision": snap["planRevision"],
+        "checkpointVersion": snap["checkpointVersion"],
+        "completedSteps": snap["completedSteps"],
+        "remainingSteps": snap["remainingSteps"],
+        "evidenceCount": snap["evidenceCount"],
+        "partialAvailable": snap["partialAvailable"],
+        "nextRetryAt": snap["nextRetryAt"],
         "resultText": task.lastCheckpointJson.get("reply")
         if task.kind == "specialist.research"
         and task.status == "completed"
@@ -278,15 +291,72 @@ async def list_tasks_v2(
     db: DatabaseSession,
     state: str | None = None,
     conversationId: str | None = None,
+    q: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict[str, Any]:
     scope = resolve_account_scope(admin)
     db_status = "completed" if state == "succeeded" else state
+    if q and q.strip():
+        resolution = await search_scoped_tasks(
+            db, scope=scope, query=q.strip(), status=db_status, limit=limit
+        )
+        return {
+            "items": resolution.candidates,
+            "total": len(resolution.candidates),
+            "outcome": resolution.outcome,
+            "runtime": agent_runtime_version(),
+        }
     rows = await list_scoped_tasks(
         db, scope=scope, status=db_status, conversation_id=conversationId, limit=limit
     )
     items = [_serialize_task(r) for r in rows]
     return {"items": items, "total": len(items), "runtime": agent_runtime_version()}
+
+
+@router.post("/tasks/{task_id}/pause")
+async def pause_task_v2(task_id: str, admin: SignedInAdmin, db: DatabaseSession) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
+    redis_client = await get_redis()
+    task = await pause_task(db, redis_client, scope=scope, task_id=task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    await db.commit()
+    return _serialize_task(task)
+
+
+@router.post("/tasks/{task_id}/resume")
+async def resume_task_v2(
+    task_id: str,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+    expectedCheckpointVersion: int | None = None,
+) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
+    redis_client = await get_redis()
+    task, outcome = await resume_task(
+        db,
+        redis_client,
+        scope=scope,
+        task_id=task_id,
+        expected_checkpoint_version=expectedCheckpointVersion,
+    )
+    if outcome == "not_found" or task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if outcome in {"conflict", "incompatible_graph", "reconcile_required", "not_resumable"}:
+        raise HTTPException(status_code=409, detail=outcome)
+    await db.commit()
+    return {**_serialize_task(task), "resumeOutcome": outcome}
+
+
+@router.post("/tasks/{task_id}/rerun")
+async def rerun_task_v2(task_id: str, admin: SignedInAdmin, db: DatabaseSession) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
+    redis_client = await get_redis()
+    fresh = await rerun_task(db, scope=scope, task_id=task_id, redis_client=redis_client)
+    if fresh is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    await db.commit()
+    return _serialize_task(fresh)
 
 
 @router.get("/tasks/{task_id}")

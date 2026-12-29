@@ -112,6 +112,191 @@ def _parse_dt(raw: Any, *, tz_name: str = DEFAULT_TIMEZONE) -> datetime | None:
     return natural.dt_utc if natural is not None else None
 
 
+async def read_life_os_entity(
+    db: AsyncSession,
+    *,
+    entity: str,
+    search: str | None = None,
+    status: str | None = None,
+    due: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Query strictly ONE Life OS entity family without cross-domain reads or counts (AF-18)."""
+    want = (entity or "tasks").strip().lower()
+    if want == "all":
+        snap = await read_life_os_snapshot(
+            db, entity="all", search=search, status=status, due=due, limit=limit, offset=offset
+        )
+        return {"entity": "all", "items": snap.get("tasks", []), "snapshot": snap}
+
+    settings_row = None
+    with contextlib.suppress(Exception):
+        if hasattr(db, "begin_nested"):
+            async with db.begin_nested():
+                settings_row = (
+                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                ).scalar_one_or_none()
+        else:
+            settings_row = (
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+            ).scalar_one_or_none()
+    tz_name = resolve_settings_timezone(settings_row)
+    now_utc = datetime.now(UTC)
+    _, day_start_utc, day_end_utc = local_day_bounds_utc(now_utc, tz_name=tz_name)
+    page_limit = max(1, min(100, int(limit)))
+    page_offset = max(0, int(offset))
+    search_clean = (search or "").strip().lower()
+    status_clean = (status or "").strip().lower()
+    due_clean = (due or "").strip().lower()
+
+    if want in {"tasks", "task"}:
+        stmt = (
+            select(JarvisTask)
+            .where(*owned(JarvisTask))
+            .order_by(JarvisTask.dueDate.asc().nullslast(), desc(JarvisTask.createdAt))
+        )
+        if search_clean:
+            stmt = stmt.where(JarvisTask.title.ilike(f"%{search_clean}%"))
+        if status_clean == "open":
+            stmt = stmt.where(JarvisTask.status.not_in(("completed", "done", "cancelled")))
+        elif status_clean:
+            stmt = stmt.where(JarvisTask.status == status_clean)
+        if due_clean == "overdue":
+            stmt = stmt.where(
+                JarvisTask.dueDate.is_not(None),
+                JarvisTask.dueDate < now_utc,
+                JarvisTask.status.not_in(("completed", "done", "cancelled")),
+            )
+        elif due_clean == "today":
+            stmt = stmt.where(
+                JarvisTask.dueDate.is_not(None),
+                JarvisTask.dueDate >= day_start_utc,
+                JarvisTask.dueDate < day_end_utc,
+            )
+        elif due_clean == "tomorrow":
+            stmt = stmt.where(
+                JarvisTask.dueDate.is_not(None),
+                JarvisTask.dueDate >= day_end_utc,
+                JarvisTask.dueDate < day_end_utc + timedelta(days=1),
+            )
+        elif due_clean == "upcoming":
+            stmt = stmt.where(
+                JarvisTask.dueDate.is_not(None),
+                JarvisTask.dueDate >= now_utc,
+                JarvisTask.status.not_in(("completed", "done", "cancelled")),
+            )
+        rows = (await db.execute(stmt.offset(page_offset).limit(page_limit))).scalars().all()
+        return {
+            "entity": "tasks",
+            "timezone": tz_name,
+            "count": len(rows),
+            "items": [
+                {
+                    "id": r.id,
+                    "title": r.title,
+                    "status": r.status,
+                    "priority": r.priority,
+                    "dueDate": _iso(r.dueDate),
+                    "projectId": r.projectId,
+                }
+                for r in rows
+            ],
+        }
+
+    if want in {"habits", "habit"}:
+        stmt = select(HabitDefinition).where(*owned(HabitDefinition))
+        if search_clean:
+            stmt = stmt.where(HabitDefinition.title.ilike(f"%{search_clean}%"))
+        rows = (await db.execute(stmt.offset(page_offset).limit(page_limit))).scalars().all()
+        return {
+            "entity": "habits",
+            "timezone": tz_name,
+            "count": len(rows),
+            "items": [
+                {"id": r.id, "title": r.title, "cadence": getattr(r, "cadence", None)} for r in rows
+            ],
+        }
+
+    if want in {"goals", "goal"}:
+        stmt = select(LifeGoal).where(*owned(LifeGoal))
+        if search_clean:
+            stmt = stmt.where(LifeGoal.title.ilike(f"%{search_clean}%"))
+        rows = (await db.execute(stmt.offset(page_offset).limit(page_limit))).scalars().all()
+        return {
+            "entity": "goals",
+            "timezone": tz_name,
+            "count": len(rows),
+            "items": [
+                {
+                    "id": r.id,
+                    "title": r.title,
+                    "status": getattr(r, "status", None),
+                    "progress": getattr(r, "progress", None),
+                }
+                for r in rows
+            ],
+        }
+
+    if want in {"finance", "budgets"}:
+        if want == "budgets":
+            rows = (
+                (
+                    await db.execute(
+                        select(FinanceBudget).where(*owned(FinanceBudget)).limit(page_limit)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return {
+                "entity": "budgets",
+                "timezone": tz_name,
+                "count": len(rows),
+                "items": [
+                    {
+                        "id": r.id,
+                        "category": getattr(r, "category", None),
+                        "limit": getattr(r, "limitAmount", None),
+                    }
+                    for r in rows
+                ],
+            }
+        rows = (
+            (
+                await db.execute(
+                    select(FinanceEntry)
+                    .where(*owned(FinanceEntry))
+                    .where(FinanceEntry.voidedAt.is_(None))
+                    .order_by(desc(FinanceEntry.date))
+                    .offset(page_offset)
+                    .limit(page_limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return {
+            "entity": "finance",
+            "timezone": tz_name,
+            "count": len(rows),
+            "items": [
+                {
+                    "id": r.id,
+                    "category": getattr(r, "category", None),
+                    "amount": getattr(r, "amount", None),
+                    "date": _iso(getattr(r, "date", None)),
+                }
+                for r in rows
+            ],
+        }
+
+    snap = await read_life_os_snapshot(
+        db, entity=want, search=search, status=status, due=due, limit=limit, offset=offset
+    )
+    return {"entity": want, "timezone": tz_name, "items": snap.get(want, [])}
+
+
 async def read_life_os_snapshot(
     db: AsyncSession,
     redis_client: Redis | None = None,

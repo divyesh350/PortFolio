@@ -122,6 +122,9 @@ async def native_turn(
                 "error_code": "NO_SOURCES",
                 "final_text": "I couldn't verify this with live sources.",
             }
+        if prior and state.get("status") == "review":
+            # Skip redundant synthesis LLM hop after a proposal-only batch.
+            return {"outcome": "final", "final_text": ""}
         if forced is not None and not prior:
             answer = {"tool_calls": [forced]}
         else:

@@ -24,9 +24,11 @@ Created: 2026-12-28
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
@@ -78,9 +80,49 @@ class ToolDef:
     connection_required: bool = False
     connector_id: str = "builtin"
     tags: tuple[str, ...] = field(default_factory=tuple)
+    version: str = "1.0.0"
+    providers: tuple[str, ...] = field(default_factory=tuple)
+    requires: tuple[str, ...] = field(default_factory=tuple)
+    limitations: tuple[str, ...] = field(default_factory=tuple)
+    data_scope: str = "account_scoped"
+    cost_tier: Literal["free", "metered", "paid"] = "free"
+    default_timeout_s: float = 30.0
+    generation: int = 1
+    schema_digest: str = ""
+
+    def computed_schema_digest(self) -> str:
+        """Return stable SHA-256 digest binding tool identity to its input schema & risk."""
+        if self.schema_digest:
+            return self.schema_digest
+        payload = json.dumps(
+            {
+                "name": self.name,
+                "version": self.version,
+                "capability": self.capability,
+                "risk": self.risk,
+                "schema": self.args_model.model_json_schema(),
+            },
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+    def summary_entry(self) -> dict[str, Any]:
+        """Return compact discovery summary without full JSON parameter schema."""
+        return {
+            "name": self.name,
+            "description": self.description[:220],
+            "risk": self.risk,
+            "capability": self.capability,
+            "connector": self.connector_id,
+            "providers": list(self.providers),
+            "costTier": self.cost_tier,
+            "limitations": list(self.limitations),
+            "schemaDigest": self.computed_schema_digest(),
+            "generation": self.generation,
+        }
 
     def manifest_entry(self) -> dict[str, Any]:
-        """Return safe schema manifest exposed to the model (no handler/secrets)."""
+        """Return safe full schema manifest exposed to the model (no handler/secrets)."""
         return {
             "name": self.name,
             "description": self.description,
@@ -88,6 +130,14 @@ class ToolDef:
             "capability": self.capability,
             "connector": self.connector_id,
             "connectionRequired": self.connection_required,
+            "providers": list(self.providers),
+            "requires": list(self.requires),
+            "limitations": list(self.limitations),
+            "dataScope": self.data_scope,
+            "costTier": self.cost_tier,
+            "version": self.version,
+            "schemaDigest": self.computed_schema_digest(),
+            "generation": self.generation,
             "parameters": self.args_model.model_json_schema(),
         }
 
@@ -101,6 +151,11 @@ class BrokerContext:
     conversation_id: str
     task_id: str | None = None
     approved_proposal_id: str | None = None
+    expected_schema_digest: str | None = None
+    catalog_generation: int | None = None
+    operation_key: str | None = None
+    free_only: bool = False
+    channel: str = "chat"
     db: Any = None
     redis: Any = None
     extras: dict[str, Any] = field(default_factory=dict)
@@ -215,6 +270,30 @@ async def invoke_tool(
             call,
             ToolErrorCode.UNKNOWN_TOOL,
             f"Unknown tool '{call.name}'.",
+        )
+
+    if (
+        ctx.expected_schema_digest is not None
+        and definition.computed_schema_digest() != ctx.expected_schema_digest
+    ):
+        return _failure(
+            call,
+            ToolErrorCode.INVALID_ARGUMENT,
+            f"Tool '{call.name}' schema changed since selection; refresh discovery and retry.",
+        )
+
+    if ctx.catalog_generation is not None and definition.generation != ctx.catalog_generation:
+        return _failure(
+            call,
+            ToolErrorCode.POLICY_DENIED,
+            f"Tool '{call.name}' generation is stale or revoked.",
+        )
+
+    if ctx.free_only and definition.cost_tier == "paid":
+        return _failure(
+            call,
+            ToolErrorCode.POLICY_DENIED,
+            f"Tool '{call.name}' requires a paid provider blocked by active cost policy.",
         )
 
     try:

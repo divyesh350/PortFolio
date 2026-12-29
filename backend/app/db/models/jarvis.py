@@ -249,6 +249,59 @@ class JarvisMessage(Base):
     )
 
 
+class ConversationSummary(Base):
+    """Source-linked rolling conversation compaction cache (AF-12)."""
+
+    __tablename__ = "ConversationSummary"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default=current_tenant_id, nullable=False
+    )
+    ownerId: Mapped[str] = mapped_column(
+        "ownerId", String, default=current_owner_id, nullable=False
+    )
+    sessionId: Mapped[str] = mapped_column("sessionId", String, nullable=False)
+    projectTag: Mapped[str | None] = mapped_column("projectTag", String, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    coveredStartSeq: Mapped[int] = mapped_column("coveredStartSeq", Integer, default=0)
+    coveredEndSeq: Mapped[int] = mapped_column("coveredEndSeq", Integer, default=0)
+    coveredStartMsgId: Mapped[str | None] = mapped_column(
+        "coveredStartMsgId", String, nullable=True
+    )
+    coveredEndMsgId: Mapped[str | None] = mapped_column("coveredEndMsgId", String, nullable=True)
+    coveredMessageIdsJson: Mapped[list[str]] = mapped_column(
+        "coveredMessageIdsJson", JSONB, default=list, nullable=False
+    )
+    summaryText: Mapped[str] = mapped_column("summaryText", Text, nullable=False)
+    decisionsJson: Mapped[list[str]] = mapped_column(
+        "decisionsJson", JSONB, default=list, nullable=False
+    )
+    constraintsJson: Mapped[list[str]] = mapped_column(
+        "constraintsJson", JSONB, default=list, nullable=False
+    )
+    correctionsJson: Mapped[list[str]] = mapped_column(
+        "correctionsJson", JSONB, default=list, nullable=False
+    )
+    openQuestionsJson: Mapped[list[str]] = mapped_column(
+        "openQuestionsJson", JSONB, default=list, nullable=False
+    )
+    entitiesJson: Mapped[list[str]] = mapped_column(
+        "entitiesJson", JSONB, default=list, nullable=False
+    )
+    taskIdsJson: Mapped[list[str]] = mapped_column(
+        "taskIdsJson", JSONB, default=list, nullable=False
+    )
+    artifactIdsJson: Mapped[list[str]] = mapped_column(
+        "artifactIdsJson", JSONB, default=list, nullable=False
+    )
+    sourceHash: Mapped[str] = mapped_column("sourceHash", String, nullable=False)
+    supersededById: Mapped[str | None] = mapped_column("supersededById", String, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
 class JarvisExecutionRun(Base):
     """Persisted Neural Core execution run across chat, skills, schedules, browser, and vault."""
 

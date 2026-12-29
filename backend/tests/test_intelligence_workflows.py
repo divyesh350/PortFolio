@@ -201,7 +201,9 @@ async def test_queue_failure_preserves_previous_results_and_focus(flow):
     assert flow.db.rows[JarvisArtifact][-1].summary == "Queue unavailable"
 
 
-async def test_partial_batch_counts_only_accepted_work(flow):
+async def test_partial_batch_counts_only_accepted_work(flow, monkeypatch):
+    # Explicitly exercises the V1 rollback dispatch_batch() path (JarvisArtifact queue).
+    monkeypatch.setenv("JARVIS_AGENT_RUNTIME", "v1")
     flow.queue.side_effect = [True, False]
     result = await flow.send("Research compiler design; research language models")
     assert result["backgroundQueued"] == 1

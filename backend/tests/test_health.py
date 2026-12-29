@@ -35,6 +35,11 @@ def test_health_endpoint_ok_and_degraded(monkeypatch: object) -> None:
         "database": "connected",
         "target": "local",
         "redis": "connected",
+        "agentRuntime": "v2",
+        "contextManagerV2": False,
+        "dynamicCatalogMode": "off",
+        "dynamicMcpEnabled": False,
+        "checkpointerReady": False,
     }
 
     async def fake_check_down() -> DatabaseStatus:

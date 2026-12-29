@@ -1380,8 +1380,27 @@ async def run_neural_turn(
         session_id = thread.id
     clean_prompt = prompt.strip()
     source_seq = time.time_ns() // 1_000_000
-    active_agents = route_prompt_to_agents(clean_prompt, agent_id)
-    regions = classify_regions(clean_prompt)
+    from app.services.feature_flags import agent_v2_enabled, dynamic_catalog_mode
+
+    lead_preamble = None
+    if agent_v2_enabled() and dynamic_catalog_mode() == "on":
+        from app.services.agent_runtime.catalog.registry import build_canonical_registry
+        from app.services.agent_runtime.orchestrator_v2 import prepare_lead_turn
+
+        lead_preamble = await prepare_lead_turn(
+            tenant_id=active_scope.tenant_id,
+            owner_id=active_scope.owner_id,
+            raw_text=clean_prompt,
+            registry=build_canonical_registry(),
+            channel="voice" if voice_mode else "chat",
+            temporary=not save_messages,
+        )
+        # Keep region metadata for existing HUD telemetry without gating V2 semantic tools.
+        active_agents = [agent_id] if agent_id and agent_id != "auto" else []
+        regions = classify_regions(clean_prompt)
+    else:
+        active_agents = route_prompt_to_agents(clean_prompt, agent_id)
+        regions = classify_regions(clean_prompt)
     primary_agent = active_agents[0] if active_agents else "auto"
     primary_region = AGENT_MAP.get(primary_agent, AGENT_MAP["auto"]).region_id
 
@@ -1394,6 +1413,19 @@ async def run_neural_turn(
         session_id=session_id,
         scope=active_scope,
     )
+    if lead_preamble is not None:
+        await handle.emit(
+            "lead",
+            "router",
+            f"Lead V2 strategy={lead_preamble.selected_strategy} tools={len(lead_preamble.discovery.matched_names)}",
+            status="ok",
+            payload={
+                "strategy": lead_preamble.selected_strategy,
+                "shortlistCount": len(lead_preamble.discovery.matched_names),
+                "hydratedCount": len(lead_preamble.discovery.hydrated_schemas),
+                "repairUsed": lead_preamble.interpretation.used_repair_call,
+            },
+        )
 
     try:
         chat_session: JarvisChatSession | None = None
@@ -3144,7 +3176,16 @@ async def run_neural_turn(
             else:
                 tool_transcript: list[dict[str, Any]] = []
                 all_called_tools: set[str] = set()
-                max_rounds = 0 if llm_res.get("runtime") == "v2" else 4
+                # V2 runs tool loops inside native_turn; allow one recovery pass for text-only JSON dumps.
+                max_rounds = (
+                    1
+                    if llm_res.get("runtime") == "v2"
+                    and not llm_res.get("tool_calls")
+                    and looks_like_tool_json_reply(reply_text)
+                    else 0
+                    if llm_res.get("runtime") == "v2"
+                    else 4
+                )
 
                 for step_idx in range(max_rounds):
                     await _assert_not_cancelled(redis_client, handle, disconnect_check)

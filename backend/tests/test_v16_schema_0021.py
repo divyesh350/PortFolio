@@ -64,12 +64,12 @@ def test_alembic_single_linear_head_and_revision_length() -> None:
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0030_jarvis_v2_agent_runtime"]
+    assert heads == ["0033_mcp_plugin_catalog"]
     assert len(heads[0]) <= 32
     rev = script.get_revision(heads[0])
     assert rev is not None
-    assert rev.down_revision == "0029_task_review_graph"
-    assert script.get_revision(rev.down_revision).down_revision == "0028_editable_approvals"
+    assert rev.down_revision == "0032_task_recall_checkpoints"
+    assert script.get_revision(rev.down_revision).down_revision == "0031_conversation_summary"
 
 
 def test_models_export_all_v16_wave1_tables() -> None:

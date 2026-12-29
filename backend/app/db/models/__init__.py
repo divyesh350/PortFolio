@@ -13,6 +13,7 @@ from app.db.models.jarvis import (
     BrowserSession,
     BrowserSiteConfig,
     CandidateApplyProfile,
+    ConversationSummary,
     GmailTriageItem,
     GoogleOAuthCredential,
     JarvisChatSession,
@@ -45,6 +46,7 @@ from app.db.models.life_os import (
     TaskSubtask,
     WorkspaceProject,
 )
+from app.db.models.mcp import McpConnection, McpToolSnapshot
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.platform import (
     LlmUsageDailySummary,
@@ -83,6 +85,7 @@ __all__ = [
     "BrowserSession",
     "BrowserSiteConfig",
     "CandidateApplyProfile",
+    "ConversationSummary",
     "DurableTaskRun",
     "DurableTaskStep",
     "EvaluationResult",
@@ -117,6 +120,8 @@ __all__ = [
     "LifeGoal",
     "LlmUsageDailySummary",
     "LlmUsageEvent",
+    "McpConnection",
+    "McpToolSnapshot",
     "MemoryTombstone",
     "ObsidianNoteIndex",
     "PersonaConfig",

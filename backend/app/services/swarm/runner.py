@@ -301,7 +301,8 @@ async def _output_ok(
             and _COUNT_RE.search(f"{step.brief} {step.done_when} {output}")
         )
     except Exception:
-        return len(output) >= 40
+        # Fail closed (AF-07): verification outage must never mark unverified output complete.
+        return False
 
 
 async def persist_assistant(

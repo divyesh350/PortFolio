@@ -134,8 +134,8 @@ class Settings(BaseSettings):
     jarvis_host: str = Field(default="jarvis.mezudion.com", alias="JARVIS_HOST")
     cookie_domain: str = Field(default="", alias="COOKIE_DOMAIN")
 
-    # JARVIS 2.0 Agent-First Runtime settings (defaults preserve v1 behavior)
-    jarvis_agent_runtime: str = Field(default="v1", alias="JARVIS_AGENT_RUNTIME")
+    # JARVIS 2.0 Agent-First Runtime settings (v2 default; explicit JARVIS_AGENT_RUNTIME=v1 rollback)
+    jarvis_agent_runtime: str = Field(default="v2", alias="JARVIS_AGENT_RUNTIME")
     jarvis_agent_v2_shadow: bool = Field(default=False, alias="JARVIS_AGENT_V2_SHADOW")
     jarvis_agent_max_foreground_seconds: int = Field(
         default=30, ge=5, le=120, alias="JARVIS_AGENT_MAX_FOREGROUND_SECONDS"
@@ -160,6 +160,21 @@ class Settings(BaseSettings):
         default=14, ge=1, le=90, alias="JARVIS_EVENT_RETENTION_DAYS"
     )
     jarvis_composio_enabled: bool = Field(default=False, alias="JARVIS_COMPOSIO_ENABLED")
+    jarvis_context_manager_v2: bool = Field(default=False, alias="JARVIS_CONTEXT_MANAGER_V2")
+    jarvis_interpretation_repair: bool = Field(default=False, alias="JARVIS_INTERPRETATION_REPAIR")
+    jarvis_dynamic_catalog_mode: str = Field(default="off", alias="JARVIS_DYNAMIC_CATALOG_MODE")
+    jarvis_dynamic_mcp_enabled: bool = Field(default=False, alias="JARVIS_DYNAMIC_MCP_ENABLED")
+    mcp_allow_localhost: bool = Field(default=False, alias="MCP_ALLOW_LOCALHOST")
+    jarvis_agent_max_replans: int = Field(default=2, ge=0, le=5, alias="JARVIS_AGENT_MAX_REPLANS")
+    jarvis_agent_max_specialist_depth: int = Field(
+        default=1, ge=1, le=2, alias="JARVIS_AGENT_MAX_SPECIALIST_DEPTH"
+    )
+    jarvis_catalog_summary_limit: int = Field(
+        default=12, ge=4, le=32, alias="JARVIS_CATALOG_SUMMARY_LIMIT"
+    )
+    jarvis_catalog_schema_limit: int = Field(
+        default=4, ge=1, le=12, alias="JARVIS_CATALOG_SCHEMA_LIMIT"
+    )
 
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""

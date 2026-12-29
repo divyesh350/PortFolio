@@ -1371,6 +1371,16 @@ model DurableTaskRun {
   errorCode              String?
   errorMessage           String?
   errorSummary           String?
+  goalVersion            Int                 @default(1)
+  planRevision           Int                 @default(1)
+  originalRequestRef     String?
+  tagsJson               Json                @default("[]")
+  aliasesJson            Json                @default("[]")
+  graphVersion           String?
+  checkpointVersion      Int                 @default(0)
+  nextRetryAt            DateTime?           @db.Timestamptz(6)
+  remainingBudgetJson    Json?
+  cumulativeUsageJson    Json?
   enqueueConfirmedAt     DateTime?
   createdAt              DateTime            @default(now())
   updatedAt              DateTime            @updatedAt
@@ -1511,4 +1521,77 @@ model DurableTaskStep {
 
   @@unique([runId, stepKey])
   @@index([runId, status])
+}
+
+model ConversationSummary {
+  id                    String   @id @default(cuid())
+  tenantId              String
+  ownerId               String
+  sessionId             String
+  projectTag            String?
+  version               Int      @default(1)
+  coveredStartSeq       Int      @default(0)
+  coveredEndSeq         Int      @default(0)
+  coveredStartMsgId     String?
+  coveredEndMsgId       String?
+  coveredMessageIdsJson Json     @default("[]")
+  summaryText           String
+  decisionsJson         Json     @default("[]")
+  constraintsJson       Json     @default("[]")
+  correctionsJson       Json     @default("[]")
+  openQuestionsJson     Json     @default("[]")
+  entitiesJson          Json     @default("[]")
+  taskIdsJson           Json     @default("[]")
+  artifactIdsJson       Json     @default("[]")
+  sourceHash            String
+  supersededById        String?
+  createdAt             DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenantId, ownerId, sessionId, version])
+}
+
+model McpConnection {
+  id                  String            @id @default(cuid())
+  tenantId            String
+  ownerId             String
+  slug                String
+  displayName         String
+  transport           String
+  endpointUrl         String
+  protocolRevision    String            @default("2025-11-25")
+  credentialSecretRef String?
+  status              String            @default("connected")
+  activeGeneration    Int               @default(0)
+  grantJson           Json              @default("{}")
+  lastRefreshedAt     DateTime?         @db.Timestamptz(6)
+  lastErrorCode       String?
+  revokedAt           DateTime?         @db.Timestamptz(6)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(6)
+  tools               McpToolSnapshot[]
+
+  @@unique([tenantId, ownerId, slug])
+  @@index([tenantId, ownerId, status])
+}
+
+model McpToolSnapshot {
+  id               String        @id @default(cuid())
+  tenantId         String
+  ownerId          String
+  connectionId     String
+  generation       Int
+  remoteName       String
+  modelAlias       String
+  capability       String
+  description      String        @default("")
+  inputSchemaJson  Json          @default("{}")
+  outputSchemaJson Json?
+  schemaDigest     String
+  risk             String        @default("unclassified")
+  isActive         Boolean       @default(true)
+  embeddingVersion String?
+  createdAt        DateTime      @default(now()) @db.Timestamptz(6)
+  connection       McpConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, ownerId, connectionId, generation, remoteName])
 }

@@ -26,6 +26,7 @@ Created: 2026-12-28
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -550,3 +551,194 @@ async def list_scoped_tasks(
         .scalars()
         .all()
     )
+
+
+def compute_retry_delay_seconds(
+    attempt: int,
+    *,
+    retry_after_seconds: float | None = None,
+    base_seconds: float = 15.0,
+    cap_seconds: float = 900.0,
+    jitter_ratio: float = 0.0,
+) -> float:
+    """Compute bounded retry delay honoring provider Retry-After when supplied (AF-14)."""
+    if retry_after_seconds is not None and retry_after_seconds > 0:
+        return min(cap_seconds, max(1.0, float(retry_after_seconds)))
+    exp = min(cap_seconds, base_seconds * (2 ** max(0, int(attempt) - 1)))
+    if jitter_ratio > 0:
+        import random
+
+        exp = min(cap_seconds, exp * (1.0 + random.uniform(-jitter_ratio, jitter_ratio)))
+    return max(1.0, exp)
+
+
+async def pause_task(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    *,
+    scope: AccountScope,
+    task_id: str,
+    reason: str = "paused_user",
+) -> DurableTaskRun | None:
+    """Pause an active or queued task at the next durable boundary without discarding checkpoints."""
+    task = (
+        await db.execute(
+            select(DurableTaskRun)
+            .where(
+                DurableTaskRun.id == task_id,
+                DurableTaskRun.tenantId == scope.tenant_id,
+                DurableTaskRun.ownerId == scope.owner_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if task is None or task.status in {"completed", "failed", "cancelled", "superseded"}:
+        return task
+    task.status = "paused"
+    task.phase = reason[:64]
+    task.leaseOwner = task.leaseExpiresAt = None
+    task.updatedAt = datetime.now(UTC)
+    if redis_client is not None:
+        with contextlib.suppress(Exception):
+            await redis_client.set(cancel_key_for(scope, task.id), "1", ex=120)
+    await emit_journal_event(
+        db,
+        redis_client,
+        scope=scope,
+        event_type=RuntimeEventType.TASK_UPDATED,
+        run_id=task.parentRunId or task.id,
+        task_id=task.id,
+        conversation_id=task.conversationId,
+        data={"state": "paused", "phase": task.phase, "checkpointVersion": task.checkpointVersion},
+    )
+    return task
+
+
+async def resume_task(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    *,
+    scope: AccountScope,
+    task_id: str,
+    expected_checkpoint_version: int | None = None,
+    supported_graph_version: str | None = None,
+) -> tuple[DurableTaskRun | None, str]:
+    """Idempotently resume the SAME logical task from its valid durable checkpoint (AF-13/15).
+
+    Returns `(task, status_code)` where `status_code` is one of:
+    `'resumed' | 'already_queued' | 'not_found' | 'conflict' | 'incompatible_graph' |
+     'reconcile_required' | 'not_resumable'`.
+    """
+    task = (
+        await db.execute(
+            select(DurableTaskRun)
+            .where(
+                DurableTaskRun.id == task_id,
+                DurableTaskRun.tenantId == scope.tenant_id,
+                DurableTaskRun.ownerId == scope.owner_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if task is None:
+        return None, "not_found"
+    if task.status in {"queued", "running"}:
+        # Idempotent duplicate resume returns existing queued/running run without double-enqueue.
+        return task, "already_queued"
+    if task.phase == "reconcile_required":
+        return task, "reconcile_required"
+    if task.status not in {"paused", "partial"}:
+        return task, "not_resumable"
+    if expected_checkpoint_version is not None and int(
+        getattr(task, "checkpointVersion", 0) or 0
+    ) != int(expected_checkpoint_version):
+        return task, "conflict"
+    if (
+        supported_graph_version is not None
+        and getattr(task, "graphVersion", None)
+        and task.graphVersion != supported_graph_version
+    ):
+        return task, "incompatible_graph"
+
+    now = datetime.now(UTC)
+    task.status = "queued"
+    task.phase = "resume_queued"
+    task.nextRetryAt = None
+    task.errorCode = None
+    task.errorSummary = None
+    task.leaseOwner = task.leaseExpiresAt = None
+    task.updatedAt = now
+    outbox = JarvisOutboxEvent(
+        id=new_id(),
+        tenantId=scope.tenant_id,
+        ownerId=scope.owner_id,
+        aggregateType="durable_task",
+        aggregateId=task.id,
+        jobName="run_specialist_graph_job",
+        payloadJson={
+            "taskId": task.id,
+            "tenantId": scope.tenant_id,
+            "ownerId": scope.owner_id,
+            "resume": True,
+        },
+        idempotencyKey=f"outbox:resume:{scope.tenant_id}:{scope.owner_id}:{task.id}:{task.checkpointVersion}:{task.attempt}",
+        status="pending",
+        availableAt=now,
+    )
+    db.add(outbox)
+    await db.flush()
+    if redis_client is not None:
+        with contextlib.suppress(Exception):
+            await redis_client.delete(cancel_key_for(scope, task.id))
+    await emit_journal_event(
+        db,
+        redis_client,
+        scope=scope,
+        event_type=RuntimeEventType.TASK_UPDATED,
+        run_id=task.parentRunId or task.id,
+        task_id=task.id,
+        conversation_id=task.conversationId,
+        data={
+            "state": "queued",
+            "phase": "resume_queued",
+            "checkpointVersion": int(getattr(task, "checkpointVersion", 0) or 0),
+        },
+    )
+    return task, "resumed"
+
+
+async def rerun_task(
+    db: AsyncSession,
+    *,
+    scope: AccountScope,
+    task_id: str,
+    idempotency_key: str | None = None,
+    redis_client: Redis | None = None,
+) -> DurableTaskRun | None:
+    """Create a NEW linked `DurableTaskRun` (`retryOfId`) leaving prior run history intact."""
+    prior = (
+        await db.execute(
+            select(DurableTaskRun).where(
+                DurableTaskRun.id == task_id,
+                DurableTaskRun.tenantId == scope.tenant_id,
+                DurableTaskRun.ownerId == scope.owner_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if prior is None:
+        return None
+    spec = TaskSpec.model_validate(prior.objectiveJson)
+    policy = WritePolicy.model_validate(prior.policyJson or {})
+    fresh = await create_task_transactionally(
+        db,
+        scope=scope,
+        spec=spec,
+        policy=policy,
+        conversation_id=prior.conversationId,
+        parent_run_id=prior.parentRunId,
+        idempotency_key=idempotency_key or f"rerun:{prior.id}:{new_id()[:8]}",
+        redis_client=redis_client,
+    )
+    fresh.retryOfId = prior.id
+    await db.flush()
+    return fresh

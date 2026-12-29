@@ -187,6 +187,28 @@ class DurableTaskRun(Base):
     errorCode: Mapped[str | None] = mapped_column("errorCode", String, nullable=True)
     errorMessage: Mapped[str | None] = mapped_column("errorMessage", Text, nullable=True)
     errorSummary: Mapped[str | None] = mapped_column("errorSummary", Text, nullable=True)
+    goalVersion: Mapped[int] = mapped_column("goalVersion", Integer, default=1, nullable=False)
+    planRevision: Mapped[int] = mapped_column("planRevision", Integer, default=1, nullable=False)
+    originalRequestRef: Mapped[str | None] = mapped_column(
+        "originalRequestRef", String, nullable=True
+    )
+    tagsJson: Mapped[list[str]] = mapped_column("tagsJson", JSONB, default=list, nullable=False)
+    aliasesJson: Mapped[list[str]] = mapped_column(
+        "aliasesJson", JSONB, default=list, nullable=False
+    )
+    graphVersion: Mapped[str | None] = mapped_column("graphVersion", String, nullable=True)
+    checkpointVersion: Mapped[int] = mapped_column(
+        "checkpointVersion", Integer, default=0, nullable=False
+    )
+    nextRetryAt: Mapped[datetime | None] = mapped_column(
+        "nextRetryAt", DateTime(timezone=True), nullable=True
+    )
+    remainingBudgetJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "remainingBudgetJson", JSONB, nullable=True
+    )
+    cumulativeUsageJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "cumulativeUsageJson", JSONB, nullable=True
+    )
     enqueueConfirmedAt: Mapped[datetime | None] = mapped_column(
         "enqueueConfirmedAt", DateTime(timezone=True), nullable=True
     )

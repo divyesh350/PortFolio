@@ -65,10 +65,11 @@ async def direct_turn(
             }
         reply = str(answer.get("text") or "").strip()
         if not reply:
+            is_det = answer.get("model") in (None, "deterministic", "")
             return {
                 "outcome": "failed",
                 "error_code": "NO_RESPONSE",
-                "final_text": "No free model returned an answer. Please retry.",
+                "final_text": "" if is_det else "No free model returned an answer. Please retry.",
             }
         return {"outcome": "final", "final_text": reply}
 

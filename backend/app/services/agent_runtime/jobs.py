@@ -19,6 +19,7 @@ from app.services.agent_runtime.contracts import RunState, RuntimeEventType
 from app.services.agent_runtime.specialist import research
 from app.services.agent_runtime.task_service import (
     claim_task,
+    compute_retry_delay_seconds,
     emit_journal_event,
     heartbeat_task,
     is_task_cancelled,
@@ -88,6 +89,11 @@ async def deliver(db, pool, scope):
             Task.kind.like("specialist.%"),
             Task.cancelRequestedAt.is_(None),
             (Task.status == "queued")
+            | (
+                (Task.status == "paused")
+                & (Task.phase == "waiting_retry")
+                & (Task.nextRetryAt.is_(None) | (Task.nextRetryAt <= now))
+            )
             | ((Task.status == "running") & (Task.leaseExpiresAt < func.now())),
         )
         .order_by(Event.availableAt)
@@ -147,6 +153,13 @@ async def execute(maker, redis, scope, task_id):
             title=task.title,
             objectiveJson=dict(task.objectiveJson or {}),
             policyJson=dict(task.policyJson or {}),
+            lastCheckpointJson=dict(task.lastCheckpointJson or {})
+            if isinstance(task.lastCheckpointJson, dict)
+            else {},
+            checkpointVersion=int(getattr(task, "checkpointVersion", 0) or 0),
+            graphVersion=getattr(task, "graphVersion", None),
+            remainingBudgetJson=dict(getattr(task, "remainingBudgetJson", None) or {}),
+            cumulativeUsageJson=dict(getattr(task, "cumulativeUsageJson", None) or {}),
             attempt=int(task.attempt or 1),
             maxAttempts=int(task.maxAttempts or cfg.jarvis_agent_max_attempts),
         )
@@ -257,25 +270,53 @@ async def execute(maker, redis, scope, task_id):
         if reply:
             row.status = row.phase = "completed"
             row.finishedAt = now
+            row.nextRetryAt = None
             row.errorCode = None
             row.errorSummary = None
-            row.lastCheckpointJson = {"reply": reply}
+            existing_ckpt = (
+                dict(row.lastCheckpointJson) if isinstance(row.lastCheckpointJson, dict) else {}
+            )
+            existing_ckpt["reply"] = reply
+            row.lastCheckpointJson = existing_ckpt
+            row.checkpointVersion = int(getattr(row, "checkpointVersion", 0) or 0) + 1
             evt = RuntimeEventType.TASK_COMPLETED
-        elif retryable_failure and int(row.attempt or 0) < int(row.maxAttempts or 3):
-            row.status = "queued"
-            row.phase = "retry_scheduled"
+        elif error == "AMBIGUOUS_OUTCOME":
+            # Never blindly retry an external effect whose outcome is unknown (AF-13 / AF-23).
+            row.status = "paused"
+            row.phase = "reconcile_required"
             row.errorCode = error
-            row.errorSummary = "Transient failure; retry scheduled."
+            row.errorSummary = "External effect outcome unknown; reconcile receipt before retrying."
+            evt = RuntimeEventType.TASK_UPDATED
+        elif retryable_failure and int(row.attempt or 0) < int(row.maxAttempts or 3):
+            delay_s = compute_retry_delay_seconds(int(row.attempt or 1), jitter_ratio=0.15)
+            row.status = "paused"
+            row.phase = "waiting_retry"
+            row.nextRetryAt = now + timedelta(seconds=delay_s)
+            row.errorCode = error
+            row.errorSummary = "Transient failure; bounded retry scheduled with backoff."
+            # Preserve existing lastCheckpointJson so verified partial work survives retries.
             evt = RuntimeEventType.TASK_UPDATED
         else:
-            row.status = row.phase = "failed"
+            existing_ckpt = (
+                dict(row.lastCheckpointJson) if isinstance(row.lastCheckpointJson, dict) else {}
+            )
+            has_partial = bool(
+                existing_ckpt.get("completedStepIds")
+                or existing_ckpt.get("evidenceRefs")
+                or existing_ckpt.get("reply")
+            )
+            row.status = "partial" if has_partial else "failed"
+            row.phase = "partial_preserved" if has_partial else "failed"
             row.finishedAt = now
+            row.nextRetryAt = None
             row.errorCode = error
             row.errorSummary = (
-                "Research could not be verified. Check search and model availability."
+                "Partial verified progress preserved; review or resume remaining steps."
+                if has_partial
+                else "Research could not be verified. Check search and model availability."
             )
-            row.lastCheckpointJson = None
-            evt = RuntimeEventType.TASK_FAILED
+            # Never wipe durable checkpoints/evidence on failure (AF-13).
+            evt = RuntimeEventType.TASK_UPDATED if has_partial else RuntimeEventType.TASK_FAILED
         await record(db, scope, row, evt, redis_client=redis)
         await db.commit()
         return row.status

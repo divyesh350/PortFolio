@@ -24,7 +24,7 @@ from app.services.approvals.verification import (
     review_outcome,
     verify_receipt_matches,
 )
-from app.services.feature_flags import langgraph_task_review_enabled
+from app.services.feature_flags import agent_v2_enabled, langgraph_task_review_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -208,14 +208,19 @@ async def start_graph_runtime(
     *,
     allow_memory_fallback: bool = False,
 ) -> None:
-    """Keep one AsyncPostgresSaver pool for process lifetime when the flag is on.
+    """Keep one AsyncPostgresSaver pool for process lifetime when durable graphs are active.
 
-    In production (`allow_memory_fallback=False`), a saver startup failure marks
-    durable review unavailable instead of silently creating volatile memory state.
+    Initialized whenever either `LANGGRAPH_TASK_REVIEW` or `JARVIS_AGENT_RUNTIME=v2` is enabled
+    so V2 graphs receive a scoped PostgreSQL checkpointer independently of approval review flags.
+    In production (`allow_memory_fallback=False`), a saver startup failure marks durable review
+    and durable checkpointing unavailable instead of silently creating volatile memory state.
     """
     global CHECKPOINTER, GRAPH, POOL, DURABLE_REVIEW_UNAVAILABLE
     DURABLE_REVIEW_UNAVAILABLE = False
-    if not langgraph_task_review_enabled():
+    review_enabled = langgraph_task_review_enabled()
+    need_durable_saver = review_enabled or agent_v2_enabled()
+    if not need_durable_saver:
+        CHECKPOINTER = None
         GRAPH = compile_task_review_graph(InMemorySaver())
         return
     try:
@@ -230,7 +235,7 @@ async def start_graph_runtime(
         await POOL.open(wait=True, timeout=5.0)
         CHECKPOINTER = ScopedAsyncPostgresSaver(POOL)
         await CHECKPOINTER.setup()
-        GRAPH = compile_task_review_graph(CHECKPOINTER)
+        GRAPH = compile_task_review_graph(CHECKPOINTER if review_enabled else InMemorySaver())
     except Exception as exc:
         if POOL is not None:
             with contextlib.suppress(Exception):
@@ -249,8 +254,13 @@ async def start_graph_runtime(
         )
         POOL = None
         CHECKPOINTER = None
-        GRAPH = None
+        GRAPH = None if review_enabled else compile_task_review_graph(InMemorySaver())
         DURABLE_REVIEW_UNAVAILABLE = True
+
+
+def is_checkpointer_ready() -> bool:
+    """Return True when the shared LangGraph checkpointer is initialized and healthy."""
+    return CHECKPOINTER is not None and not DURABLE_REVIEW_UNAVAILABLE
 
 
 async def stop_graph_runtime() -> None:

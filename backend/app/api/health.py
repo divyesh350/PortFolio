@@ -13,8 +13,26 @@ from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
 from app.db.session import get_db_manager
+from app.services.approvals.task_review_graph import is_checkpointer_ready
+from app.services.feature_flags import (
+    agent_runtime_version,
+    context_manager_v2_enabled,
+    dynamic_catalog_mode,
+    dynamic_mcp_enabled,
+)
 
 router = APIRouter(tags=["health"])
+
+
+def _runtime_diagnostics() -> dict[str, object]:
+    """Expose non-secret runtime flags and checkpointer readiness."""
+    return {
+        "agentRuntime": agent_runtime_version(),
+        "contextManagerV2": context_manager_v2_enabled(),
+        "dynamicCatalogMode": dynamic_catalog_mode(),
+        "dynamicMcpEnabled": dynamic_mcp_enabled(),
+        "checkpointerReady": is_checkpointer_ready(),
+    }
 
 
 @router.get("/api/health")
@@ -39,6 +57,7 @@ async def healthcheck(request: Request) -> JSONResponse:
                 "database": "unavailable",
                 "target": db_status.active_target,
                 "redis": "connected" if redis_ok else "unavailable",
+                **_runtime_diagnostics(),
             },
         )
 
@@ -49,5 +68,6 @@ async def healthcheck(request: Request) -> JSONResponse:
             "database": "connected",
             "target": db_status.active_target,
             "redis": "connected" if redis_ok else "unavailable",
+            **_runtime_diagnostics(),
         },
     )

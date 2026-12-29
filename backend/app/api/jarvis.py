@@ -8,6 +8,7 @@ from app.api.jarvis_routes.agent_v2 import router as agent_v2_router
 from app.api.jarvis_routes.artifacts import router as artifacts_router
 from app.api.jarvis_routes.briefing import router as briefing_router
 from app.api.jarvis_routes.chats import router as chats_router
+from app.api.jarvis_routes.connections import mcp_router
 from app.api.jarvis_routes.connections import router as connections_router
 from app.api.jarvis_routes.mail import router as mail_router
 from app.api.jarvis_routes.media import router as media_router
@@ -34,3 +35,4 @@ router.include_router(briefing_router)
 router.include_router(media_router)
 router.include_router(agent_v2_router)
 router.include_router(connections_router)
+router.include_router(mcp_router)
