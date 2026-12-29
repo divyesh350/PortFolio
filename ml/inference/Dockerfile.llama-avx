@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp.git . \
-    || (git clone --depth 1 https://github.com/ggml-org/llama.cpp.git .)
+# Pin verified llama.cpp revision and fail loudly if unavailable (no floating main fallback).
+RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp.git .
 
 # Strictly AVX-only: disable native host detection, AVX2, AVX-512, FMA, and F16C
 # so the image never emits illegal-instruction crashes on Xeon E5-2665.
