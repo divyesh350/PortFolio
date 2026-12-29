@@ -93,3 +93,95 @@ class ComposioAdapter:
             provider="composio",
             data=payload if isinstance(payload, dict) else {"result": payload},
         )
+
+
+class ComposioSdkClient:
+    """Real AsyncComposio + Streamable-HTTP MCP client reusing `github_mcp.trusted`."""
+
+    def __init__(self, *, api_key: str, toolkits: list[str] | None = None) -> None:
+        self._api_key = api_key.strip()
+        self._toolkits = toolkits
+
+    async def list_connected_tools(self, *, entity_id: str) -> list[dict[str, Any]]:
+        import httpx
+        from composio import SESSION_PRESET_DIRECT_TOOLS, AsyncComposio
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        from app.services.agent_runtime.adapters.github_mcp import trusted
+
+        async with AsyncComposio(api_key=self._api_key) as client:
+            kwargs: dict[str, Any] = {
+                "user_id": f"jarvis_{entity_id.replace(':', '_')}",
+                "session_preset": SESSION_PRESET_DIRECT_TOOLS,
+                "mcp": True,
+            }
+            if self._toolkits:
+                kwargs["toolkits"] = self._toolkits
+            router = await client.create(**kwargs)
+            try:
+                url = trusted(
+                    router.mcp.url,
+                    {"backend.composio.dev", "mcp.composio.dev", "mcp.composio.io"},
+                )
+                async with (
+                    httpx.AsyncClient(
+                        headers=router.mcp.headers, follow_redirects=False, timeout=20.0
+                    ) as http,
+                    streamable_http_client(url, http_client=http) as (rx, tx),
+                    ClientSession(rx, tx) as mcp,
+                ):
+                    await mcp.initialize()
+                    res = await mcp.list_tools()
+                    return [
+                        {
+                            "name": t.name,
+                            "description": getattr(t, "description", "") or "",
+                            "inputSchema": getattr(t, "inputSchema", None) or {"type": "object"},
+                        }
+                        for t in (getattr(res, "tools", None) or [])
+                    ]
+            finally:
+                await router.delete()
+
+    async def execute_action(
+        self, *, entity_id: str, action: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        import httpx
+        from composio import SESSION_PRESET_DIRECT_TOOLS, AsyncComposio
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        from app.services.agent_runtime.adapters.github_mcp import trusted
+
+        async with AsyncComposio(api_key=self._api_key) as client:
+            kwargs: dict[str, Any] = {
+                "user_id": f"jarvis_{entity_id.replace(':', '_')}",
+                "session_preset": SESSION_PRESET_DIRECT_TOOLS,
+                "mcp": True,
+            }
+            if self._toolkits:
+                kwargs["toolkits"] = self._toolkits
+            router = await client.create(**kwargs)
+            try:
+                url = trusted(
+                    router.mcp.url,
+                    {"backend.composio.dev", "mcp.composio.dev", "mcp.composio.io"},
+                )
+                async with (
+                    httpx.AsyncClient(
+                        headers=router.mcp.headers, follow_redirects=False, timeout=25.0
+                    ) as http,
+                    streamable_http_client(url, http_client=http) as (rx, tx),
+                    ClientSession(rx, tx) as mcp,
+                ):
+                    await mcp.initialize()
+                    response = await mcp.call_tool(action, arguments=arguments)
+                    if getattr(response, "is_error", False) or getattr(response, "isError", False):
+                        raise RuntimeError(f"Composio action '{action}' failed.")
+                    data = getattr(response, "structured_content", None) or getattr(
+                        response, "structuredContent", None
+                    )
+                    return data if isinstance(data, dict) else {"result": str(response.content)}
+            finally:
+                await router.delete()

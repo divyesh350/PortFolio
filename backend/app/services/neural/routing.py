@@ -8,6 +8,7 @@ from typing import Any
 from app.services.agent_registry import (
     get_tool_names_for_agents,
 )
+from app.services.agent_runtime.catalog.registry import ProposeCrudArgs
 
 _KEYWORDS: dict[str, re.Pattern[str]] = {
     "finance": re.compile(
@@ -99,34 +100,8 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
         "function": {
             "name": "propose_crud",
             "description": "Queue an approval-gated Create, Update, or Delete proposal for ANY Life OS or Finance entity (project, task, subtask, habit, habit_log, goal, area, finance_entry, finance_budget, recurring_commitment, reminder, schedule). NEVER executes directly without user UI approval.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "entity": {
-                        "type": "string",
-                        "enum": [
-                            "project",
-                            "task",
-                            "subtask",
-                            "habit",
-                            "habit_log",
-                            "goal",
-                            "area",
-                            "finance_entry",
-                            "finance_budget",
-                            "recurring_commitment",
-                            "reminder",
-                            "schedule",
-                        ],
-                    },
-                    "operation": {"type": "string", "enum": ["create", "update", "delete"]},
-                    "targetId": {"type": "string"},
-                    "matchTitle": {"type": "string"},
-                    "summary": {"type": "string"},
-                    "data": {"type": "object"},
-                },
-                "required": ["entity", "operation", "data"],
-            },
+            # Derived from canonical V2 ProposeCrudArgs so schemas cannot drift across v1/v2.
+            "parameters": ProposeCrudArgs.model_json_schema(),
         },
     },
     {

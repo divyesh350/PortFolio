@@ -32,7 +32,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.base import Base, current_owner_id, current_tenant_id, new_id, utc_now
+from app.db.models.base import (
+    Base,
+    VectorType,
+    current_owner_id,
+    current_tenant_id,
+    new_id,
+    utc_now,
+)
 
 
 class McpConnection(Base):
@@ -138,6 +145,7 @@ class McpToolSnapshot(Base):
     risk: Mapped[str] = mapped_column(String, default="unclassified", nullable=False)
     isActive: Mapped[bool] = mapped_column("isActive", Boolean, default=True, nullable=False)
     embeddingVersion: Mapped[str | None] = mapped_column("embeddingVersion", String, nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(VectorType(768), nullable=True)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

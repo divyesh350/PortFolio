@@ -520,3 +520,30 @@ def build_live_registry(
         replace=True,
     )
     return registry
+
+
+async def build_live_registry_with_mcp(
+    db: Any,
+    *,
+    scope: AccountScope,
+    search_fn: Any | None = None,
+    scrape_fn: Any | None = None,
+    places_fn: Any | None = None,
+    life_os_reader_fn: Any | None = None,
+    session_pointer_cb: Callable[[str], Awaitable[None]] | None = None,
+    mcp_call_fn: Any | None = None,
+) -> ToolRegistry:
+    """Build canonical live registry AND auto-load authorized active MCP snapshots."""
+    from app.services.agent_runtime.catalog.mcp_loader import bind_active_mcp_tools
+    from app.services.feature_flags import dynamic_mcp_enabled
+
+    registry = build_live_registry(
+        search_fn=search_fn,
+        scrape_fn=scrape_fn,
+        places_fn=places_fn,
+        life_os_reader_fn=life_os_reader_fn,
+        session_pointer_cb=session_pointer_cb,
+    )
+    if db is not None and dynamic_mcp_enabled():
+        await bind_active_mcp_tools(db, scope=scope, registry=registry, call_fn=mcp_call_fn)
+    return registry

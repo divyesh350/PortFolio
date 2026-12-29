@@ -1588,9 +1588,10 @@ model McpToolSnapshot {
   outputSchemaJson Json?
   schemaDigest     String
   risk             String        @default("unclassified")
-  isActive         Boolean       @default(true)
+  isActive         Boolean                       @default(true)
   embeddingVersion String?
-  createdAt        DateTime      @default(now()) @db.Timestamptz(6)
+  embedding        Unsupported("vector(768)")?
+  createdAt        DateTime                      @default(now()) @db.Timestamptz(6)
   connection       McpConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, ownerId, connectionId, generation, remoteName])

@@ -353,6 +353,196 @@ async def execute_swarm_run(
         return {"ok": False, "error": "missing"}
     if run.status in {"completed", "cancelled"}:
         return {"ok": run.status == "completed", "status": run.status}
+    from app.services.feature_flags import agent_v2_enabled
+
+    has_in_flight_legacy = any(
+        s.status == "running" and int(s.attempt or 0) > 0 for s in (run.steps or [])
+    )
+    if agent_v2_enabled() and not has_in_flight_legacy:
+        return await _execute_swarm_via_v2_runtime(
+            db, redis_client, run, session_maker=session_maker
+        )
+    return await _drain_legacy_swarm_run(db, redis_client, run, session_maker=session_maker)
+
+
+async def _execute_swarm_via_v2_runtime(
+    db: AsyncSession,
+    redis_client: Any,
+    run: DurableTaskRun,
+    *,
+    session_maker: async_sessionmaker[AsyncSession] | None = None,
+) -> dict[str, Any]:
+    """Run swarm plans through the canonical V2 DAG adapter while keeping SSE/API parity."""
+    from app.services.agent_runtime.broker import InMemoryReceiptStore
+    from app.services.agent_runtime.catalog.live_handlers import build_live_registry_with_mcp
+    from app.services.agent_runtime.contracts import WritePolicy
+    from app.services.agent_runtime.planning.swarm_bridge import execute_swarm_via_v2_dag
+    from app.services.agent_runtime.policy import PolicyContext
+
+    run_id = run.id
+    scope = AccountScope(tenant_id=run.tenantId, owner_id=run.ownerId)
+    with account_context(run.tenantId, run.ownerId):
+        chat_run_id = str((run.filtersJson or {}).get("chatRunId") or "")
+        chat_handle = await attach_run(db, redis_client, chat_run_id) if chat_run_id else None
+        if await _cancelled(redis_client, run):
+            run.status = "cancelled"
+            run.phase = "cancelled"
+            await db.commit()
+            await publish_swarm_update(redis_client, run)
+            if chat_handle is not None and chat_handle.run.status == "running":
+                await chat_handle.finish("cancelled", "Swarm cancelled")
+            return {"ok": False, "status": "cancelled"}
+
+        settings_row = await get_jarvis_settings(db)
+        decision_settings = DecisionSettings.from_preferences(
+            settings_row.modelPreferences
+            if settings_row and isinstance(settings_row.modelPreferences, dict)
+            else None
+        )
+        plan = plan_from_run(run)
+        await mark_lease(run, "agent-runtime-v2")
+        run.phase = "running"
+        await db.commit()
+        run = await load_swarm(db, run_id) or run
+        await publish_swarm_update(redis_client, run)
+
+        assigned = await assign_step_models(
+            db, redis_client, scope=scope, steps=plan.steps, settings=decision_settings
+        )
+        registry = await build_live_registry_with_mcp(db, scope=scope)
+        policy_ctx = PolicyContext(
+            tenant_id=scope.tenant_id,
+            owner_id=scope.owner_id,
+            effective_policy=WritePolicy(
+                allow_memory_write=False,
+                allow_skill_suggestion=False,
+                allow_artifact_write=False,
+                allow_local_crud=False,
+                allow_external_write=False,
+                allow_background_task=False,
+            ),
+        )
+        step_outputs: dict[str, str] = {}
+        step_meta: dict[str, dict[str, Any]] = {}
+        db_lock = asyncio.Lock()
+
+        async def _direct_node(node: Any, deps: dict[str, Any], _grant: Any) -> str:
+            plan_step = next((s for s in plan.steps if s.key == node.key), None)
+            if plan_step is None:
+                return ""
+            prior = {k: str(v.get("summary") or "") for k, v in deps.items()}
+            if session_maker is not None:
+                async with session_maker() as node_db:
+                    text, sources, model_used, receipts = await _run_worker(
+                        node_db,
+                        redis_client,
+                        plan=plan,
+                        step=plan_step,
+                        assigned=assigned.get(node.key),
+                        prior=prior,
+                        run_id=run_id,
+                        scope=scope,
+                    )
+            else:
+                # Serialize access when no session_maker is supplied for a shared AsyncSession.
+                async with db_lock:
+                    text, sources, model_used, receipts = await _run_worker(
+                        db,
+                        redis_client,
+                        plan=plan,
+                        step=plan_step,
+                        assigned=assigned.get(node.key),
+                        prior=prior,
+                        run_id=run_id,
+                        scope=scope,
+                    )
+            step_meta[node.key] = {
+                "sources": sources,
+                "model": model_used,
+                "receipts": [r.to_dict() if hasattr(r, "to_dict") else r for r in receipts],
+            }
+            if text:
+                step_outputs[node.key] = text
+            return text
+
+        def _react_factory(node: Any, deps: dict[str, Any]):
+            async def _decide(_state: dict[str, Any]) -> dict[str, Any]:
+                out = await _direct_node(node, deps, None)
+                if not out.strip():
+                    return {"outcome": "failed", "error_code": "WEAK_OUTPUT", "final_text": ""}
+                return {"outcome": "final", "final_text": out}
+
+            return _decide
+
+        async def _synth_gen(sys_p: str, usr_p: str) -> str:
+            res = await call_llm(
+                db,
+                redis_client,
+                system_prompt=sys_p,
+                user_prompt=usr_p,
+                agent_id="auto",
+                task_type="swarm_synth",
+                free_only=True,
+            )
+            return str((res or {}).get("text") or "").strip()
+
+        outputs, failures, synth = await execute_swarm_via_v2_dag(
+            plan,
+            run_id=run_id,
+            conversation_id=run.sessionId or run_id,
+            policy_ctx=policy_ctx,
+            registry=registry,
+            receipts=InMemoryReceiptStore(),
+            react_decide_factory=_react_factory,
+            direct_node_fn=_direct_node,
+            synth_generate=_synth_gen,
+        )
+        run = await load_swarm(db, run_id) or run
+        for step in run.steps:
+            meta = step_meta.get(step.stepKey, {})
+            if step.stepKey in outputs:
+                step.status = "completed"
+                step.outputJson = {"text": outputs[step.stepKey], **meta}
+                step.errorCode = None
+                step.completedAt = utc_now()
+            elif step.stepKey in failures:
+                step.status = "failed"
+                step.errorCode = failures[step.stepKey]
+                step.outputJson = {
+                    "text": step_outputs.get(step.stepKey, ""),
+                    "errorMessage": failures[step.stepKey],
+                    **meta,
+                }
+                step.completedAt = utc_now()
+        reply = synth.text.strip() or "\n".join(outputs.values()).strip()
+        if failures and outputs:
+            run.status = "partial"
+        elif failures and not outputs:
+            run.status = "failed"
+        else:
+            run.status = "completed"
+        run.phase = "done"
+        run.lastCheckpointJson = {**(run.lastCheckpointJson or {}), "finalAnswer": reply}
+        run.errorMessage = "; ".join(f"{k}: {v}" for k, v in failures.items()) or None
+        await persist_assistant(db, run, reply, pending=False)
+        await db.commit()
+        run = await load_swarm(db, run_id) or run
+        await publish_swarm_update(redis_client, run)
+        if chat_handle is not None and chat_handle.run.status == "running":
+            finish_status = "completed" if run.status in {"completed", "partial"} else "failed"
+            await chat_handle.finish(finish_status, reply[:240])
+        return {"ok": run.status in {"completed", "partial"}, "status": run.status, "reply": reply}
+
+
+async def _drain_legacy_swarm_run(
+    db: AsyncSession,
+    redis_client: Any,
+    run: DurableTaskRun,
+    *,
+    session_maker: async_sessionmaker[AsyncSession] | None = None,
+) -> dict[str, Any]:
+    """Compatibility drain strictly for `v1` rollback or in-flight pre-cutover running steps."""
+    run_id = run.id
     scope = AccountScope(tenant_id=run.tenantId, owner_id=run.ownerId)
     maker = session_maker
     with account_context(run.tenantId, run.ownerId):

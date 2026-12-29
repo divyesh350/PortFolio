@@ -15,6 +15,10 @@ from app.services.agent_runtime.catalog.mcp_lifecycle import (
     refresh_connection_inventory,
     revoke_mcp_connection,
 )
+from app.services.agent_runtime.catalog.mcp_loader import (
+    invalidate_mcp_cache,
+    sync_composio_toolkit,
+)
 from app.services.agent_runtime.catalog.mcp_transport import (
     McpValidationError,
     list_mcp_tools_http,
@@ -131,8 +135,69 @@ async def refresh_mcp_connection_route(
         list_page_fn=_list_page,
         trusted_risk_map=risk_map,
     )
+    embedded = 0
+    if ok:
+        from app.services.agent_runtime.catalog.mcp_loader import refresh_tool_embeddings
+
+        embedded = await refresh_tool_embeddings(
+            db, scope=scope, connection_id=conn.id, generation=gen
+        )
+    invalidate_mcp_cache(scope)
     await db.commit()
-    return {"id": conn.id, "published": ok, "activeGeneration": gen, "reason": reason}
+    return {
+        "id": conn.id,
+        "published": ok,
+        "activeGeneration": gen,
+        "reason": reason,
+        "embeddedTools": embedded,
+    }
+
+
+@mcp_router.post("/composio/sync")
+async def sync_composio_mcp_route(admin: SignedInAdmin, db: DatabaseSession):
+    if not dynamic_mcp_enabled() or not composio_enabled():
+        raise HTTPException(
+            403,
+            "Both JARVIS_DYNAMIC_MCP_ENABLED and JARVIS_COMPOSIO_ENABLED must be enabled.",
+        )
+    key = await _composio_key(db)
+    if not key:
+        raise HTTPException(503, "Composio API key is not configured.")
+    from app.services.agent_runtime.adapters.composio import ComposioAdapter, ComposioSdkClient
+
+    scope = resolve_account_scope(admin)
+    try:
+        ok, gen, reason = await sync_composio_toolkit(
+            db, scope=scope, adapter=ComposioAdapter(client=ComposioSdkClient(api_key=key))
+        )
+    except Exception:
+        raise HTTPException(
+            503, "Composio discovery failed. Verify connector credentials and permissions."
+        ) from None
+    embedded = 0
+    if ok:
+        from app.services.agent_runtime.catalog.mcp_loader import refresh_tool_embeddings
+
+        conn_row = (
+            await db.execute(
+                select(McpConnection).where(
+                    McpConnection.tenantId == scope.tenant_id,
+                    McpConnection.ownerId == scope.owner_id,
+                    McpConnection.slug == "composio",
+                )
+            )
+        ).scalar_one_or_none()
+        if conn_row is not None:
+            embedded = await refresh_tool_embeddings(
+                db, scope=scope, connection_id=conn_row.id, generation=gen
+            )
+    await db.commit()
+    return {
+        "published": ok,
+        "activeGeneration": gen,
+        "reason": reason,
+        "embeddedTools": embedded,
+    }
 
 
 @mcp_router.patch("/{connection_id}/policy")
@@ -169,6 +234,7 @@ async def update_mcp_connection_policy(
         conn.status = body.status
     # Bump generation so cached manifests/approvals bound to prior policy invalidate immediately.
     conn.activeGeneration = int(conn.activeGeneration) + 1
+    invalidate_mcp_cache(scope)
     await db.commit()
     return {
         "id": conn.id,
@@ -213,6 +279,7 @@ async def disconnect_mcp_connection(connection_id: str, admin: SignedInAdmin, db
     revoked, gen = await revoke_mcp_connection(db, scope=scope, connection_id=connection_id)
     if not revoked:
         raise HTTPException(404, "MCP connection not found.")
+    invalidate_mcp_cache(scope)
     await db.commit()
     return {"id": connection_id, "status": "revoked", "activeGeneration": gen}
 
