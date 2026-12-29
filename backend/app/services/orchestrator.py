@@ -3161,6 +3161,17 @@ async def run_neural_turn(
                         if v2_lead_prompt:
                             sys_txt = f"{sys_txt}\n\n{v2_lead_prompt}"
                         usr_txt = initial_assembled.user_prompt
+                        # Wire the assembled ContextManager packet's preserved
+                        # constraints (negations / language / interpreted intent)
+                        # into the submitted prompt without replacing the rich
+                        # assembled user prompt (B1/B2).
+                        pkt = state.get("context_packet") or {}
+                        if pkt:
+                            pkt_cons = (pkt.get("sections") or {}).get("constraints") or []
+                            if pkt_cons:
+                                extra = "; ".join(str(c) for c in pkt_cons if c)
+                                if extra and extra not in usr_txt:
+                                    usr_txt += "\n\nConstraints: " + extra
                         prior_res = list(state.get("results") or [])
                         if prior_res and all(
                             r.get("status") in {"needs_approval", "blocked"} for r in prior_res
@@ -3311,6 +3322,8 @@ async def run_neural_turn(
                         "errorCode": v2_res.error_code,
                         "warnings": v2_res.warnings,
                         "evidenceIds": sorted(v2_res.evidence_by_id.keys()),
+                        "executedProviders": sorted(v2_res.executed_providers),
+                        "contextManifest": v2_res.context_manifest,
                         "delegatedTasks": v2_delegated,
                         "providerUnavailable": v2_res.error_code == "MODEL_UNAVAILABLE",
                         "tool_calls": [],

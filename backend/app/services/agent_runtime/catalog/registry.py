@@ -26,7 +26,7 @@ Created: 2026-12-29
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -758,7 +758,14 @@ def build_canonical_registry(
     *,
     specs: tuple[CapabilitySpec, ...] = BUILTIN_CAPABILITY_SPECS,
 ) -> ToolRegistry:
-    """Instantiate a canonical `ToolRegistry` with real handlers or safe unwired stubs."""
+    """Instantiate a canonical `ToolRegistry` with real handlers or safe unwired stubs.
+
+    All canonical declarations are registered so the catalog stays complete and
+    auditable. Specs without a bound live handler fall back to `_unwired_handler`,
+    which returns `ToolErrorCode.UNSUPPORTED` on invocation — a safe fail that
+    never executes an external effect. Use `catalog_binding_matrix()` to audit
+    which declarations are bound vs unwired.
+    """
     reg = ToolRegistry()
     bound = handlers or {}
     for spec in specs:
@@ -782,6 +789,41 @@ def build_canonical_registry(
             )
         )
     return reg
+
+
+def catalog_binding_matrix(
+    specs: tuple[CapabilitySpec, ...] = BUILTIN_CAPABILITY_SPECS,
+    *,
+    handlers: dict[str, ToolHandler] | None = None,
+) -> dict[str, Any]:
+    """Deterministic declaration/binding matrix for the capability catalog.
+
+    Returns every canonical spec with a `bound` flag so operators and tests can
+    verify zero unwired tools are advertised as ready-to-use to models.
+    """
+    bound = set((handlers or {}).keys())
+    spec_names = {s.name for s in specs}
+    declared = []
+    unbound = []
+    for spec in specs:
+        entry = {
+            "name": spec.name,
+            "capability": spec.capability,
+            "risk": spec.risk,
+            "bound": spec.name in bound,
+        }
+        declared.append(entry)
+        if spec.name not in bound:
+            unbound.append(spec.name)
+    return {
+        "schema_version": "2.0.0",
+        "declared_count": len(declared),
+        "bound_count": len(bound & spec_names),
+        "unbound_count": len(unbound),
+        "declared": declared,
+        "unbound": sorted(unbound),
+        "zero_unwired_ready": len(unbound) == 0,
+    }
 
 
 def project_connector_catalog(registry: ToolRegistry) -> list[dict[str, object]]:

@@ -21,11 +21,11 @@
 
 ## Workstream A — Baseline, Evidence Tracker & Governance (Gate 0)
 
-| Req                    | File / Line                   | Status  | Test Command                              | Notes / Evidence                                                                                 |
-| ---------------------- | ----------------------------- | ------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| A0 audit & baseline    | `AGENTS.md:23`                | PARTIAL | `git log -1 --format='%H %s'`             | HEAD `08e8e73` matches PRD audited SHA. Alembic head note still stale (`0029` vs actual `0034`). |
-| completion-evidence.md | `docs/completion-evidence.md` | DONE    | N/A (this file)                           | This tracker; to be updated per gate.                                                            |
-| AGENTS.md Alembic head | `AGENTS.md:23,68`             | PARTIAL | `ls backend/alembic/versions/ \| tail -1` | Actual head `0034_mcp_tool_embeddings.py`; AGENTS.md still says `0029_task_review_graph`.        |
+| Req                    | File / Line                   | Status | Test Command                              | Notes / Evidence                                                                |
+| ---------------------- | ----------------------------- | ------ | ----------------------------------------- | ------------------------------------------------------------------------------- |
+| A0 audit & baseline    | `AGENTS.md:23`                | DONE   | `git log -1 --format='%H %s'`             | HEAD `08e8e73` matches PRD audited SHA. Alembic head note fixed to `0034`.      |
+| completion-evidence.md | `docs/completion-evidence.md` | DONE   | N/A (this file)                           | This tracker; to be updated per gate.                                           |
+| AGENTS.md Alembic head | `AGENTS.md:23,68`             | DONE   | `ls backend/alembic/versions/ \| tail -1` | Actual head `0034_mcp_tool_embeddings.py`; AGENTS.md updated in both locations. |
 
 ---
 
@@ -168,15 +168,15 @@
 
 ## Gate Order
 
-| Gate | Required Work                                                      | Status                        |
-| ---- | ------------------------------------------------------------------ | ----------------------------- |
-| 0    | A audit + baseline; reproduce gaps; clean plan + tests             | IN PROGRESS                   |
-| 1    | B live backend integration + stable V2 contracts                   | NOT STARTED                   |
-| 2    | C1–C2 fixed data/eval; v1/base/GGUF/cloud comparison decision      | NOT STARTED (C4 BLOCKED)      |
-| 3    | C5 training if needed; D qualification; E hybrid integration tests | NOT STARTED (C4/C5/F BLOCKED) |
-| 4    | F CPU/health/fallback benchmarks; owner review                     | BLOCKED (no GGUF/AVX host)    |
-| 5    | F shadow/canary + G frontend parity                                | NOT STARTED                   |
-| 6    | Release acceptance matrix; post-canary evidence; rollback plan     | NOT STARTED                   |
+| Gate | Required Work                                                      | Status                                                 |
+| ---- | ------------------------------------------------------------------ | ------------------------------------------------------ |
+| 0    | A audit + baseline; reproduce gaps; clean plan + tests             | DONE                                                   |
+| 1    | B live backend integration + stable V2 contracts                   | IN PROGRESS (T01-T10 tests pass; live-DB paths remain) |
+| 2    | C1–C2 fixed data/eval; v1/base/GGUF/cloud comparison decision      | NOT STARTED (C4 BLOCKED)                               |
+| 3    | C5 training if needed; D qualification; E hybrid integration tests | NOT STARTED (C4/C5/F BLOCKED)                          |
+| 4    | F CPU/health/fallback benchmarks; owner review                     | BLOCKED (no GGUF/AVX host)                             |
+| 5    | F shadow/canary + G frontend parity                                | NOT STARTED                                            |
+| 6    | Release acceptance matrix; post-canary evidence; rollback plan     | NOT STARTED                                            |
 
 ---
 

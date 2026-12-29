@@ -92,6 +92,7 @@ class ReactState(TypedDict, total=False):
     warnings: list[str]
     error_code: str | None
     context_manifest: dict[str, Any]
+    context_packet: dict[str, Any] | None
 
 
 ReactDecideFn = Callable[[ReactState], Awaitable[dict[str, Any]]]
@@ -205,6 +206,7 @@ def build_react_subgraph(
             "tool_summaries": summaries,
             "tool_schemas": schemas,
             "context_manifest": packet.manifest.model_dump(mode="json") if packet.manifest else {},
+            "context_packet": packet.to_prompt_dict(),
         }
 
     async def decide(state: ReactState) -> dict[str, Any]:
