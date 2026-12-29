@@ -8,7 +8,10 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+} from "@/components/jarvis/spatial/workspace-dialog";
 import {
   IMPORT_CHUNK_CHARS,
   MAX_IMPORT_BYTES,

@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { ExecutionTracePanel } from "@/components/jarvis/chat/execution-trace-panel";
 import { RequestActions } from "@/components/jarvis/request-actions";
+import { useIsSpatial } from "@/components/jarvis/spatial/use-is-spatial";
+import type { AdaptiveData } from "@/lib/jarvis/adaptive-data";
 import { AdaptiveBlockRenderer } from "@/components/jarvis/shared/adaptive-block-renderer";
 import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
 import { SwarmPanel } from "@/components/jarvis/shared/swarm-panel";
@@ -220,6 +222,28 @@ const MessageRow = memo(function MessageRow({
   onStateUpdated: () => void;
   onOpenMemory: () => void;
 }) {
+  const spatial = useIsSpatial();
+  // Only the authenticated message's actual job records can back a local table.
+  const jobs = msg.metadata?.jobListings ?? [];
+  const blockData: Record<string, AdaptiveData> = {
+    "message:jobs": {
+      type: "table",
+      columns: ["Role", "Company", "Location", "Status"],
+      rows: jobs
+        .slice(0, 200)
+        .map((job) => [
+          String(job.role).slice(0, 500),
+          String(job.company).slice(0, 500),
+          job.location?.slice(0, 500) ?? null,
+          String(job.status).slice(0, 500),
+        ]),
+    },
+  };
+  const blocks = Array.isArray(msg.metadata?.blocks)
+    ? msg.metadata.blocks
+    : spatial && jobs.length > 3
+      ? [{ type: "table", title: "Job matches", dataRef: "message:jobs" }]
+      : [];
   const [copiedMsg, setCopiedMsg] = useState(false);
   const isUser = msg.role === "user";
   const longPaste = isUser && isLongPaste(msg.content);
@@ -268,11 +292,16 @@ const MessageRow = memo(function MessageRow({
         ) : (
           <div className="space-y-3 py-1 text-cd-text">
             <JarvisMarkdown content={msg.content} />
-            {Array.isArray(
-              (msg.metadata as { blocks?: unknown } | undefined)?.blocks,
-            ) ? (
+            {spatial && blocks.length ? (
               <AdaptiveBlockRenderer
-                blocks={(msg.metadata as { blocks?: unknown }).blocks}
+                blocks={blocks}
+                resolver={{
+                  data: blockData,
+                  artifactId: msg.metadata?.researchArtifactId,
+                  proposalIds: (msg.metadata?.proposals ?? [])
+                    .filter((p) => p.status === "pending")
+                    .map((p) => p.proposalId),
+                }}
               />
             ) : null}
             <RequestActions

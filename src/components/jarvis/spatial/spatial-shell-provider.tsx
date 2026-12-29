@@ -8,6 +8,7 @@
  */
 
 import dynamic from "next/dynamic";
+import { SpatialModeContext } from "./use-is-spatial";
 import { useEffect, type ReactNode } from "react";
 import type { JarvisThemePref } from "@/lib/jarvis/shell-mode";
 import { useShellUiStore } from "@/lib/jarvis/shell-ui-store";
@@ -69,18 +70,27 @@ export function SpatialShellProvider({
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const baseline = window.innerHeight;
     const onResize = () => {
-      setKeyboardOpen(vv.height < baseline * 0.78);
+      const focused = document.activeElement;
+      const editing =
+        focused instanceof HTMLElement &&
+        focused.matches("input, textarea, [contenteditable=true]");
+      setKeyboardOpen(editing && vv.height < window.innerHeight * 0.78);
     };
     vv.addEventListener("resize", onResize);
-    return () => vv.removeEventListener("resize", onResize);
+    document.addEventListener("focusin", onResize);
+    document.addEventListener("focusout", onResize);
+    return () => {
+      vv.removeEventListener("resize", onResize);
+      document.removeEventListener("focusin", onResize);
+      document.removeEventListener("focusout", onResize);
+    };
   }, [setKeyboardOpen]);
 
   return (
-    <>
+    <SpatialModeContext.Provider value={true}>
       {children}
       {commandOpen ? <SpatialCommandPalette /> : null}
-    </>
+    </SpatialModeContext.Provider>
   );
 }

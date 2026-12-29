@@ -25,7 +25,7 @@ export default function OverviewPanel({
     <>
       <aside
         className={cn(
-          "absolute inset-y-4 left-4 z-20 w-66 flex-col gap-2.5 overflow-y-auto",
+          "jv-hud-left absolute inset-y-4 left-4 z-20 w-66 flex-col gap-2.5 overflow-y-auto",
           mobilePane === "left"
             ? "top-36 right-4 bottom-28 flex w-auto lg:inset-y-4 lg:right-auto lg:w-66"
             : "hidden lg:flex",

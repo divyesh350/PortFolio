@@ -177,12 +177,16 @@ export async function proxy(request: NextRequest) {
       (shellParam === "spatial" || shellParam === "legacy") &&
       (isJarvisProtectedPath(pathname) || pathname === "/login")
     ) {
-      response.cookies.set("jv_shell", shellParam, {
+      const destination = request.nextUrl.clone();
+      destination.searchParams.delete("shell");
+      const switched = NextResponse.redirect(destination);
+      switched.cookies.set("jv_shell", shellParam, {
         path: "/",
         maxAge: 60 * 60 * 24 * 365,
         sameSite: "lax",
         httpOnly: false,
       });
+      return switched;
     }
     return response;
   };

@@ -36,7 +36,7 @@ export function SpatialThemeSwitcher({
         aria-label="Appearance mode"
         className="jv-d1 inline-flex rounded-full p-1"
       >
-        {OPTIONS.map((opt) => {
+        {OPTIONS.map((opt, index) => {
           const Icon = opt.icon;
           const active = themePref === opt.value;
           return (
@@ -45,6 +45,30 @@ export function SpatialThemeSwitcher({
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={active ? 0 : -1}
+              onKeyDown={(event) => {
+                const direction =
+                  event.key === "ArrowRight" || event.key === "ArrowDown"
+                    ? 1
+                    : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                      ? -1
+                      : 0;
+                if (!direction && event.key !== "Home" && event.key !== "End")
+                  return;
+                event.preventDefault();
+                const next =
+                  event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? OPTIONS.length - 1
+                      : (index + direction + OPTIONS.length) % OPTIONS.length;
+                const option = OPTIONS[next];
+                if (!option) return;
+                setThemePref(option.value);
+                event.currentTarget.parentElement
+                  ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                  [next]?.focus();
+              }}
               onClick={() => setThemePref(opt.value)}
               className={cn(
                 "jv-pressable inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium",

@@ -11,6 +11,12 @@
 "use client";
 
 import {
+  observeSceneTheme,
+  readSceneColors,
+  startVisibleSceneLoop,
+} from "@/components/jarvis/spatial/three/canvas-scene-lifecycle";
+
+import {
   useEffect,
   useImperativeHandle,
   useRef,
@@ -334,15 +340,9 @@ export const NeuralCoreCanvas = forwardRef<
     let bgRgb = "11,11,12";
 
     const readColors = () => {
-      fgRgb = "233,233,231";
-      bgRgb = "11,11,12";
-      const bgStyle = getComputedStyle(document.documentElement)
-        .getPropertyValue("--cd-bg")
-        .trim();
-      if (bgStyle === "#f3f3f1") {
-        fgRgb = "20,20,20";
-        bgRgb = "243,243,241";
-      }
+      const colors = readSceneColors(cv);
+      fgRgb = colors.foreground;
+      bgRgb = colors.background;
     };
 
     const resize = () => {
@@ -355,7 +355,7 @@ export const NeuralCoreCanvas = forwardRef<
       cv.width = Math.round(W * DPR);
       cv.height = Math.round(H * DPR);
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-      const mobile = W < 1024;
+      const mobile = W < (cv.closest(".jarvis-spatial") ? 1100 : 1024);
       const leftPad = mobile ? 0 : 284;
       const rightPad = mobile ? 0 : 332;
       const midW = Math.max(220, W - leftPad - rightPad);
@@ -370,6 +370,7 @@ export const NeuralCoreCanvas = forwardRef<
 
     resize();
     window.addEventListener("resize", resize);
+    const stopThemeObserver = observeSceneTheme(cv, readColors);
     const ro =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => resize())
@@ -690,7 +691,6 @@ export const NeuralCoreCanvas = forwardRef<
       error: 0.06,
       completed: 0.12,
     };
-    let rafId = 0;
     let lastTime = performance.now();
 
     const frame = (now: number) => {
@@ -1243,14 +1243,13 @@ export const NeuralCoreCanvas = forwardRef<
           : drag
             ? "grabbing"
             : "grab";
-
-      rafId = requestAnimationFrame(frame);
     };
 
-    rafId = requestAnimationFrame(frame);
+    const stopLoop = startVisibleSceneLoop(cv, frame, resize);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      stopLoop();
+      stopThemeObserver();
       unsub();
       ro?.disconnect();
       window.removeEventListener("resize", resize);
@@ -1259,7 +1258,7 @@ export const NeuralCoreCanvas = forwardRef<
       cv.removeEventListener("pointermove", onMove);
       cv.removeEventListener("pointerup", onUp);
     };
-  }, [subscribeSignals]);
+  }, [subscribeSignals, reducedMotion]);
 
   if (reducedMotion) {
     return (

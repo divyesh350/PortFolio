@@ -12,5 +12,9 @@ export default function JarvisLoginPage({
 }: {
   searchParams: Promise<{ error?: string | string[] }>;
 }) {
-  return <OwnerLoginPage variant="jarvis" searchParams={searchParams} />;
+  return (
+    <div className="jv-login">
+      <OwnerLoginPage variant="jarvis" searchParams={searchParams} />
+    </div>
+  );
 }

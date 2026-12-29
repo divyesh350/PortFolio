@@ -42,3 +42,27 @@ for (const [host, path, expected] of [
     assert.equal(res.status, expected ? 307 : 200);
   });
 }
+
+test("shell preference switch preserves query parameters and persists cookie", async () => {
+  const res = await proxy(
+    new NextRequest("https://assistant.test/login?shell=spatial&error=test", {
+      headers: { host: "assistant.test" },
+    }),
+  );
+  assert.equal(res.status, 307);
+  assert.equal(
+    res.headers.get("location"),
+    "https://assistant.test/login?error=test",
+  );
+  assert.equal(res.cookies.get("jv_shell")?.value, "spatial");
+});
+
+test("unauthenticated shell switch must not bypass workspace authentication", async () => {
+  const res = await proxy(
+    new NextRequest("https://assistant.test/today?shell=spatial", {
+      headers: { host: "assistant.test" },
+    }),
+  );
+  assert.equal(res.status, 307);
+  assert.equal(res.headers.get("location"), "https://assistant.test/login");
+});

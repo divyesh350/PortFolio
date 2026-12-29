@@ -9,7 +9,7 @@
 
 import { Command } from "cmdk";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { SpatialDialog } from "./spatial-dialog";
 import {
   Activity,
   Bot,
@@ -50,43 +50,23 @@ const PALETTE_ITEMS = [
 export function SpatialCommandPalette() {
   const router = useRouter();
   const setCommandOpen = useShellUiStore((s) => s.setCommandOpen);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setCommandOpen(false);
-        return;
-      }
-      // Guardrail: Cmd/Ctrl+Enter never approves a pending write
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-        event.preventDefault();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      previousFocusRef.current?.focus?.();
-    };
-  }, [setCommandOpen]);
-
   const groups = ["Primary", "Knowledge", "Work", "Jobs", "Manage"] as const;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Search JARVIS"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-(--jv-scrim) px-4 pt-[12vh]"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) setCommandOpen(false);
-      }}
+    <SpatialDialog
+      label="Search JARVIS"
+      onClose={() => setCommandOpen(false)}
+      className="mx-auto mt-[12vh] w-[min(92vw,36rem)] rounded-(--jv-radius-sheet) p-0"
     >
       <Command
-        className="jv-d4 w-full max-w-palette overflow-hidden rounded-(--jv-radius-sheet) text-jv-ink"
-        label="Search pages, runs, and workspaces"
+        className="w-full max-w-palette overflow-hidden rounded-(--jv-radius-sheet) text-jv-ink"
+        label="Search pages and workspaces"
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
       >
         <div className="flex items-center gap-2.5 border-b border-jv-line px-4 py-3">
           <Search
@@ -95,7 +75,7 @@ export function SpatialCommandPalette() {
           />
           <Command.Input
             autoFocus
-            placeholder="Search pages, workspaces, and tools…"
+            placeholder="Search pages and workspaces…"
             className="w-full bg-transparent text-base text-jv-ink outline-none placeholder:text-jv-muted"
           />
           <button
@@ -141,6 +121,6 @@ export function SpatialCommandPalette() {
           ))}
         </Command.List>
       </Command>
-    </div>
+    </SpatialDialog>
   );
 }

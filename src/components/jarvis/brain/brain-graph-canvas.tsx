@@ -27,6 +27,13 @@
 
 "use client";
 
+import { computeSafeDpr } from "@/components/jarvis/spatial/three/use-webgl-lifecycle";
+import {
+  observeSceneTheme,
+  readSceneColors,
+  startVisibleSceneLoop,
+} from "@/components/jarvis/spatial/three/canvas-scene-lifecycle";
+
 import {
   forwardRef,
   useEffect,
@@ -103,8 +110,8 @@ const DESKTOP_RIGHT_PAD = 332;
 const DESKTOP_TOP_PAD = 112;
 const DESKTOP_BOTTOM_PAD = 128;
 
-function getStageCenter(w: number, h: number) {
-  const mobile = w < 1024;
+function getStageCenter(w: number, h: number, spatial = false) {
+  const mobile = w < (spatial ? 1100 : 1024);
   const leftPad = mobile ? 0 : DESKTOP_LEFT_PAD;
   const rightPad = mobile ? 0 : DESKTOP_RIGHT_PAD;
   const topPad = mobile ? 104 : DESKTOP_TOP_PAD;
@@ -373,25 +380,19 @@ export const BrainGraphCanvas = forwardRef<
     let bgRgb = "11,11,12";
 
     const readColors = () => {
-      fgRgb = "233,233,231";
-      bgRgb = "11,11,12";
-      const bgStyle = getComputedStyle(document.documentElement)
-        .getPropertyValue("--cd-bg")
-        .trim();
-      if (bgStyle === "#f3f3f1") {
-        fgRgb = "20,20,20";
-        bgRgb = "243,243,241";
-      }
+      const colors = readSceneColors(cv);
+      fgRgb = colors.foreground;
+      bgRgb = colors.background;
     };
 
     const resize = () => {
-      DPR = Math.min(window.devicePixelRatio || 1, 2);
+      DPR = computeSafeDpr(window.innerWidth, window.devicePixelRatio || 1);
       W = cv.clientWidth;
       H = cv.clientHeight;
       cv.width = W * DPR;
       cv.height = H * DPR;
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-      const st = getStageCenter(W, H);
+      const st = getStageCenter(W, H, Boolean(cv.closest(".jarvis-spatial")));
       cx0 = st.cx;
       cy0 = st.cy;
       sc = st.sc;
@@ -400,6 +401,10 @@ export const BrainGraphCanvas = forwardRef<
 
     resize();
     window.addEventListener("resize", resize);
+    const stopThemeObserver = observeSceneTheme(cv, readColors);
+    const ro =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
+    ro?.observe(cv);
 
     // Deterministic 3D cortical point-cloud (matching Today Neural Core)
     let seed = 17;
@@ -725,7 +730,6 @@ export const BrainGraphCanvas = forwardRef<
     cv.addEventListener("pointerleave", onLeave);
     cv.addEventListener("wheel", onWheel, { passive: false });
 
-    let raf = 0;
     let lastT = performance.now();
 
     const frame = (now: number) => {
@@ -1121,14 +1125,14 @@ export const BrainGraphCanvas = forwardRef<
           ctx.fillText(text, bx + 5, by + 11);
         }
       }
-
-      raf = requestAnimationFrame(frame);
     };
 
-    raf = requestAnimationFrame(frame);
+    const stopLoop = startVisibleSceneLoop(cv, frame, resize);
 
     return () => {
-      cancelAnimationFrame(raf);
+      stopLoop();
+      stopThemeObserver();
+      ro?.disconnect();
       window.removeEventListener("resize", resize);
       cv.removeEventListener("pointerdown", onDown);
       cv.removeEventListener("pointermove", onMove);
@@ -1164,8 +1168,14 @@ export const BrainGraphCanvas = forwardRef<
       {/* Floating Memory & Information Preview on Hover */}
       {hoverPreview ? (
         <div
-          className="pointer-events-none absolute z-30 w-72 rounded-xl border border-cd-line-strong bg-cd-surface/95 p-3 shadow-2xl backdrop-blur-md"
-          style={{ left: `${cardLeft}px`, top: `${cardTop}px` }}
+          className="jv-brain-hover pointer-events-none absolute z-30 w-72 rounded-xl border border-cd-line-strong bg-cd-surface/95 p-3 shadow-2xl backdrop-blur-md"
+          style={
+            {
+              "--jv-hover-x": `${cardLeft}px`,
+              left: `${cardLeft}px`,
+              top: `${cardTop}px`,
+            } as React.CSSProperties
+          }
         >
           <div className="flex items-center justify-between gap-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
             <span>

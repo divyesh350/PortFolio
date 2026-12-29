@@ -1,5 +1,8 @@
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+} from "@/components/jarvis/spatial/workspace-dialog";
 import type { ObsidianWorkspace } from "./use-obsidian-workspace";
 export default function CreateNotePanel({
   showNewDialog,

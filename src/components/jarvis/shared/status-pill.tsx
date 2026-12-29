@@ -14,6 +14,8 @@ import {
   ShieldAlert,
   Slash,
 } from "lucide-react";
+import { useIsSpatial } from "@/components/jarvis/spatial/use-is-spatial";
+import { SpatialStatusBadge } from "@/components/jarvis/spatial/primitives/status-badge";
 import { cn } from "@/lib/cn";
 
 const LABELS: Record<string, string> = {
@@ -41,6 +43,9 @@ export function StatusPill({
   state: string;
   className?: string;
 }) {
+  const spatial = useIsSpatial();
+  if (spatial)
+    return <SpatialStatusBadge state={state} className={className} />;
   const normalized = state.toLowerCase();
   const label = LABELS[normalized] ?? state;
   const running = normalized === "running";

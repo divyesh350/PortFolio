@@ -59,9 +59,9 @@ async function JarvisShellBoundary({
           initialOpaqueMode={opaqueMode}
         >
           {children}
+          <AgentInbox />
+          <MediaPlayerBar />
         </SpatialShellProvider>
-        <AgentInbox />
-        <MediaPlayerBar />
       </div>
     );
   }

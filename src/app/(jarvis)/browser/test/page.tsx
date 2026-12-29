@@ -34,7 +34,7 @@ export default function TestProfile() {
     };
   }, []);
   return (
-    <main className="mx-auto max-w-5xl space-y-5 px-4 py-8 text-cd-text">
+    <main className="jv-test-workspace mx-auto max-w-5xl space-y-5 px-4 py-8 text-cd-text">
       <header className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">JARVIS · Test workspace</h1>
         <button

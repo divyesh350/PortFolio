@@ -34,7 +34,7 @@ export default function CommandPanel({
 }: TodayWorkspace) {
   return (
     <>
-      <div className="ja-dock pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
+      <div className="jv-hud-composer ja-dock pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         {voice.voiceState !== "idle" || voice.error ? (
           <div className="pointer-events-auto w-full max-w-150">
             <VoiceStagePanel

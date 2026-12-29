@@ -74,6 +74,7 @@ export interface MemoryFactDto {
 }
 
 export interface MessageMetadata {
+  blocks?: unknown;
   runId?: string;
   agents?: string[];
   regions?: string[];

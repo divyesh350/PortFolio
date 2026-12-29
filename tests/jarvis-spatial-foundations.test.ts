@@ -12,6 +12,11 @@ import {
   resolveShellMode,
   resolveThemePref,
 } from "@/lib/jarvis/shell-mode";
+import {
+  linkedArtifactId,
+  parseAdaptiveData,
+  parseArtifactData,
+} from "@/lib/jarvis/adaptive-data";
 import { parseAdaptiveBlocks } from "@/lib/jarvis/response-blocks";
 import { computeWallClockElapsedMs } from "@/components/jarvis/chat/execution-trace-panel";
 import {
@@ -119,5 +124,79 @@ describe("FE-04 WebGL DPR cap policy", () => {
     assert.equal(computeSafeDpr(1440, 3), DESKTOP_DPR_CAP);
     assert.equal(computeSafeDpr(1440, 1.5), 1.5);
     assert.equal(computeSafeDpr(1440, Number.NaN), 1);
+  });
+});
+
+describe("AF-20 scoped data resolver", () => {
+  it("rejects URL backslashes, protocol-relative URLs and credentials", () => {
+    for (const url of [
+      "/\\evil.example",
+      "//evil.example",
+      "https://user:pass@example.com",
+      "/\n/evil.example",
+      "javascript:alert(1)",
+    ]) {
+      assert.equal(
+        parseAdaptiveBlocks([
+          {
+            type: "source_list",
+            title: "Source",
+            items: [{ label: "Unsafe", url }],
+          },
+        ])[0]?.type,
+        "unknown_fallback",
+      );
+    }
+  });
+
+  it("only resolves the artifact owned by the current message metadata", () => {
+    assert.equal(linkedArtifactId("artifact:report_1", "report_1"), "report_1");
+    assert.equal(linkedArtifactId("artifact:other", "report_1"), null);
+    assert.equal(linkedArtifactId("artifact:../report_1", "../report_1"), null);
+    assert.equal(linkedArtifactId("artifact:report_1"), null);
+  });
+
+  it("rejects nonfinite chart values, invalid pin locations and disjoint diagram edges", () => {
+    assert.equal(
+      parseAdaptiveData(
+        { type: "chart", points: [{ label: "Bad", value: Infinity }] },
+        "chart",
+      ),
+      null,
+    );
+    assert.equal(
+      parseAdaptiveData(
+        { type: "map", points: [{ label: "Bad", lat: 100, lng: 0 }] },
+        "map",
+      ),
+      null,
+    );
+    assert.equal(
+      parseAdaptiveData(
+        {
+          type: "architecture_diagram",
+          nodes: [{ id: "a", label: "A" }],
+          edges: [{ from: "a", to: "missing" }],
+        },
+        "architecture_diagram",
+      ),
+      null,
+    );
+  });
+
+  it("accepts exact rectangular data, rejects wrong width/type and oversized JSON", () => {
+    const raw = {
+      type: "table",
+      columns: ["Name", "Count"],
+      rows: [
+        ["A", 0],
+        ["B", null],
+      ],
+    };
+    assert.deepEqual(parseArtifactData(JSON.stringify(raw), "table"), raw);
+    assert.equal(parseAdaptiveData(raw, "chart"), null);
+    assert.equal(parseAdaptiveData({ ...raw, rows: [["A"]] }, "table"), null);
+    assert.equal(parseArtifactData(" ".repeat(100001), "table"), null);
+    assert.equal(parseArtifactData("not JSON", "table"), null);
   });
 });

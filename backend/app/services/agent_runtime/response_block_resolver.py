@@ -34,12 +34,24 @@ def sanitize_block_url(raw: str | None) -> str | None:
     if not raw or not isinstance(raw, str):
         return None
     trimmed = raw.strip()
-    if not trimmed:
+    if (
+        not trimmed
+        or len(trimmed) > 2048
+        or any(ord(c) <= 32 or ord(c) == 127 or c == "\\" for c in trimmed)
+    ):
         return None
     if trimmed.startswith("/") and not trimmed.startswith("//"):
         return trimmed
-    parsed = urlparse(trimmed)
-    if parsed.scheme in {"http", "https"} and parsed.netloc:
+    try:
+        parsed = urlparse(trimmed)
+    except ValueError:
+        return None
+    if (
+        parsed.scheme in {"http", "https"}
+        and parsed.hostname
+        and not parsed.username
+        and not parsed.password
+    ):
         return trimmed
     return None
 

@@ -1,7 +1,11 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+} from "@/components/jarvis/spatial/workspace-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatIstDateTime } from "@/lib/ist-format";
 import { Pencil, Play, Plus, Square, Star, Trash2, Zap } from "lucide-react";

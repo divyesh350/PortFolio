@@ -85,7 +85,7 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
     <aside
       aria-label="Context drawer"
       className={cn(
-        "flex w-80 shrink-0 flex-col overflow-hidden rounded-2xl border border-cd-line bg-cd-surface/95 backdrop-blur-md",
+        "jv-chat-context flex w-80 shrink-0 flex-col overflow-hidden rounded-2xl border border-cd-line bg-cd-surface/95 backdrop-blur-md",
         "max-lg:fixed max-lg:inset-y-16 max-lg:right-3 max-lg:z-40 max-lg:w-[min(22rem,calc(100%-1.5rem))] max-lg:shadow-2xl",
       )}
     >

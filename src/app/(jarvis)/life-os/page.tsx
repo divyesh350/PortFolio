@@ -1,6 +1,6 @@
 "use client";
 import { Suspense } from "react";
-import { PageHeader } from "@/components/admin/page-header";
+import { PageHeader } from "@/components/jarvis/spatial/workspace-page-header";
 import {
   JarvisPageShell,
   JarvisStatusBanner,

@@ -17,7 +17,7 @@ export default function HeaderPanel({
 }: TodayWorkspace) {
   return (
     <>
-      <header className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
+      <header className="jv-hud-heading pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         <JarvisHudNav compact />
         <div className="text-center">
           <h1 className="text-xl font-semibold tracking-[0.16em] text-cd-text uppercase">
@@ -62,7 +62,7 @@ export default function HeaderPanel({
           </button>
         </div>
         {/* Mobile pane switcher */}
-        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line bg-cd-surface/85 p-1 backdrop-blur-md lg:hidden">
+        <div className="jv-hud-switch pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line bg-cd-surface/85 p-1 backdrop-blur-md lg:hidden">
           {(
             [
               ["core", "Core"],

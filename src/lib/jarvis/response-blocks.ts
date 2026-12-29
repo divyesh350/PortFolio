@@ -8,17 +8,26 @@
 
 import { z } from "zod";
 
-export const SafeUrlSchema = z.string().refine((val) => {
-  const trimmed = val.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}, "Unsafe URL protocol");
+export const SafeUrlSchema = z
+  .string()
+  .max(2048)
+  .trim()
+  .refine((val) => {
+    const trimmed = val.trim();
+    if (!trimmed || /[\\\u0000-\u0020\u007f]/.test(trimmed)) return false;
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+    try {
+      const parsed = new URL(trimmed);
+      return (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        Boolean(parsed.hostname) &&
+        !parsed.username &&
+        !parsed.password
+      );
+    } catch {
+      return false;
+    }
+  }, "Unsafe URL protocol");
 
 export const AdaptiveBlockSchema = z.discriminatedUnion("type", [
   z.object({

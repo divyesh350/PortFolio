@@ -1,5 +1,5 @@
 "use client";
-import { PageHeader } from "@/components/admin/page-header";
+import { PageHeader } from "@/components/jarvis/spatial/workspace-page-header";
 import {
   JarvisPageShell,
   JarvisStatusBanner,
@@ -7,6 +7,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Save } from "lucide-react";
 
+import AppearancePanel from "@/components/jarvis/settings/appearance-panel";
 import ChannelsPanel from "@/components/jarvis/settings/channels-panel";
 import ConnectorsPanel from "@/components/jarvis/settings/connectors-panel";
 import DataDeletePanel from "@/components/jarvis/settings/data-delete-panel";
@@ -29,6 +30,8 @@ export default function SettingsPage() {
       />
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
+
+      <AppearancePanel />
 
       {/* Encrypted API Keys Vault */}
       <SecretsPanel {...workspace} />

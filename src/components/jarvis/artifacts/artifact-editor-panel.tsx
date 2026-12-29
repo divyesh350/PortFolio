@@ -1,5 +1,8 @@
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+} from "@/components/jarvis/spatial/workspace-dialog";
 import type { ArtifactsWorkspace } from "./use-artifacts-workspace";
 export default function ArtifactEditorPanel({
   showForm,

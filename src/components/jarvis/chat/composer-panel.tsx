@@ -95,7 +95,7 @@ export default function ComposerPanel({
           ? { paddingBottom: `${keyboardInset + 10}px` }
           : undefined
       }
-      className="sticky bottom-0 border-t border-cd-line bg-cd-bg/95 pt-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-md"
+      className="jv-chat-composer sticky bottom-0 border-t border-cd-line bg-cd-bg/95 pt-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-md"
     >
       <div className="mx-auto w-full max-w-[72ch] space-y-2">
         {listeningActive ? (

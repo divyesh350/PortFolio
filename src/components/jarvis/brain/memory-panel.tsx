@@ -1,5 +1,9 @@
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogTrigger,
+} from "@/components/jarvis/spatial/workspace-dialog";
 import { cn } from "@/lib/cn";
 import { Eye, EyeOff, Plus, RefreshCw, Sparkles } from "lucide-react";
 import type { BrainWorkspace } from "./use-brain-workspace";

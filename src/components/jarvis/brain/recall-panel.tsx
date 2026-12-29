@@ -21,7 +21,7 @@ export default function RecallPanel({
 }: BrainWorkspace) {
   return (
     <>
-      <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
+      <div className="jv-hud-composer pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
         {selectedNodeId && !ragResult
           ? (() => {
               const activeNode =

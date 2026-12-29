@@ -10,6 +10,10 @@
  */
 
 import Link from "next/link";
+import { useState } from "react";
+import { useIsSpatial } from "./use-is-spatial";
+import { SpatialDialog } from "./spatial-dialog";
+import { LogoutButton } from "@/components/admin/logout-button";
 import { usePathname } from "next/navigation";
 import {
   Activity,
@@ -23,6 +27,8 @@ import {
   Mail,
   MessageSquare,
   MoreHorizontal,
+  Menu,
+  PanelRightOpen,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -85,13 +91,16 @@ export function SpatialShell({
   inspector,
   children,
   className,
+  immersive = false,
 }: {
   title: string;
   inspector?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  immersive?: boolean;
 }) {
   const pathname = usePathname() ?? "";
+  const [showInspector, setShowInspector] = useState(false);
   const sidebarCollapsed = useShellUiStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useShellUiStore((s) => s.toggleSidebar);
   const setCommandOpen = useShellUiStore((s) => s.setCommandOpen);
@@ -100,7 +109,13 @@ export function SpatialShell({
   const keyboardOpen = useShellUiStore((s) => s.keyboardOpen);
 
   return (
-    <div className="flex min-h-dvh w-full bg-jv-bg text-jv-ink">
+    <div
+      className={cn(
+        "jv-shell flex min-h-dvh w-full bg-jv-bg text-jv-ink",
+        immersive && "jv-shell-immersive h-dvh overflow-hidden",
+        keyboardOpen && "jv-keyboard-open",
+      )}
+    >
       {/* Desktop sidebar (>=1280px collapsible, 1024-1279px icon rail) */}
       <aside
         aria-label="Primary navigation"
@@ -219,16 +234,36 @@ export function SpatialShell({
           <div className={cn(sidebarCollapsed ? "hidden" : "hidden xl:block")}>
             <SpatialThemeSwitcher compact />
           </div>
+          <LogoutButton redirectTo="/login" className="jv-signout" />
         </div>
       </aside>
 
       {/* Main content area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-jv-line bg-jv-bg/90 px-4 backdrop-blur-md md:px-6">
-          <h1 className="truncate text-lg font-semibold tracking-tight text-jv-ink">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="jv-shell-header jv-d3 sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 px-4 md:px-6">
+          <button
+            type="button"
+            aria-label="Open navigation"
+            aria-haspopup="dialog"
+            onClick={() => setMobileMoreOpen(true)}
+            className="hidden size-11 shrink-0 place-items-center rounded-xl text-jv-muted md:grid"
+          >
+            <Menu className="size-5" aria-hidden="true" />
+          </button>
+          <p className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight text-jv-ink">
             {title}
-          </h1>
+          </p>
           <div className="flex shrink-0 items-center gap-2">
+            {inspector ? (
+              <button
+                type="button"
+                aria-label="Open context inspector"
+                onClick={() => setShowInspector(true)}
+                className="grid size-11 place-items-center rounded-xl text-jv-muted xl:hidden"
+              >
+                <PanelRightOpen className="size-5" aria-hidden="true" />
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
@@ -244,10 +279,13 @@ export function SpatialShell({
           </div>
         </header>
 
-        <div className="flex min-w-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1">
           <main
             className={cn(
-              "min-w-0 flex-1 px-4 py-5 pb-24 md:px-6 lg:pb-8",
+              "jv-workspace min-h-0 min-w-0 flex-1",
+              immersive
+                ? "flex flex-col overflow-hidden pb-(--jv-dock-space) md:pb-0"
+                : "px-4 py-5 pb-24 md:px-6 md:pb-8 lg:px-8",
               className,
             )}
           >
@@ -268,7 +306,7 @@ export function SpatialShell({
       {!keyboardOpen ? (
         <nav
           aria-label="Mobile navigation"
-          className="jv-d3 fixed inset-x-2 bottom-2 z-30 flex items-center justify-around rounded-full px-1.5 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] lg:hidden"
+          className="jv-d3 jv-mobile-dock fixed inset-x-2 bottom-2 z-30 flex items-center justify-around rounded-full px-1.5 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
         >
           {PRIMARY_NAV.slice(0, 4).map((item) => {
             const Icon = item.icon;
@@ -279,7 +317,7 @@ export function SpatialShell({
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex min-h-11 min-w-11 flex-col items-center justify-center rounded-full px-2.5 text-[11px] font-medium no-underline",
+                  "flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center rounded-full px-1 text-[11px] font-medium no-underline",
                   active ? "text-jv-accent" : "text-jv-muted",
                 )}
               >
@@ -293,7 +331,7 @@ export function SpatialShell({
             onClick={() => setMobileMoreOpen(true)}
             aria-label="More workspaces"
             aria-expanded={mobileMoreOpen}
-            className="flex min-h-11 min-w-11 flex-col items-center justify-center rounded-full px-2.5 text-[11px] font-medium text-jv-muted"
+            className="flex min-h-11 min-w-11 flex-col items-center justify-center rounded-full px-1.5 text-[11px] font-medium text-jv-muted"
           >
             <MoreHorizontal className="size-4" aria-hidden="true" />
             <span className="mt-0.5">More</span>
@@ -303,74 +341,116 @@ export function SpatialShell({
 
       {/* Mobile More Sheet */}
       {mobileMoreOpen ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="All workspaces"
-          className="fixed inset-0 z-50 flex items-end bg-(--jv-scrim) lg:hidden"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setMobileMoreOpen(false);
-          }}
+        <SpatialDialog
+          label="All workspaces"
+          onClose={() => setMobileMoreOpen(false)}
+          className="m-0 mt-auto w-full max-w-none rounded-t-(--jv-radius-sheet) p-5 md:m-auto md:max-w-xl md:rounded-(--jv-radius-sheet)"
         >
-          <div className="jv-d4 max-h-[82dvh] w-full overflow-y-auto rounded-t-(--jv-radius-sheet) p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold">Workspaces</h2>
-              <button
-                type="button"
-                aria-label="Close workspaces menu"
-                onClick={() => setMobileMoreOpen(false)}
-                className="grid size-11 place-items-center rounded-full hover:bg-jv-well"
-              >
-                <X className="size-5" aria-hidden="true" />
-              </button>
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-base font-semibold">Workspaces</h2>
+            <button
+              type="button"
+              aria-label="Close workspaces menu"
+              onClick={() => setMobileMoreOpen(false)}
+              className="grid size-11 place-items-center rounded-full hover:bg-jv-well"
+            >
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              {PRIMARY_NAV.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={
+                      isActivePath(pathname, item.href) ? "page" : undefined
+                    }
+                    onClick={() => setMobileMoreOpen(false)}
+                    className="jv-d1 flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm no-underline aria-[current=page]:text-jv-accent"
+                  >
+                    <Icon className="size-4" aria-hidden="true" />
+                    {item.label}
+                  </Link>
+                );
+              })}
             </div>
-            <div className="space-y-4">
-              <div>
-                <Link
-                  href="/artifacts"
-                  onClick={() => setMobileMoreOpen(false)}
-                  className="jv-d2 flex min-h-12 items-center gap-3 rounded-xl px-4 text-sm font-medium no-underline"
-                >
-                  <FolderOpen className="size-4" aria-hidden="true" />
-                  <span>Library</span>
-                </Link>
-              </div>
-              {MORE_NAV_GROUPS.map((group) => (
-                <div key={group.heading} className="space-y-1.5">
-                  <p className="font-mono text-[11px] tracking-wider text-jv-muted uppercase">
-                    {group.heading}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {group.items.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <Link
-                          key={item.href}
-                          href={item.href}
-                          onClick={() => setMobileMoreOpen(false)}
-                          className="jv-d1 flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-sm no-underline"
-                        >
-                          <Icon
-                            className="size-4 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-              <div className="border-t border-jv-line pt-4">
-                <p className="mb-2 font-mono text-[11px] tracking-wider text-jv-muted uppercase">
-                  Appearance
+            {MORE_NAV_GROUPS.map((group) => (
+              <div key={group.heading} className="space-y-1.5">
+                <p className="font-mono text-[11px] tracking-wider text-jv-muted uppercase">
+                  {group.heading}
                 </p>
-                <SpatialThemeSwitcher />
+                <div className="grid grid-cols-2 gap-2">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        aria-current={
+                          isActivePath(pathname, item.href) ? "page" : undefined
+                        }
+                        onClick={() => setMobileMoreOpen(false)}
+                        className="jv-d1 flex min-h-12 items-center gap-2.5 rounded-xl px-3 text-sm no-underline"
+                      >
+                        <Icon className="size-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
+            ))}
+            <div className="border-t border-jv-line pt-4">
+              <p className="mb-2 font-mono text-[11px] tracking-wider text-jv-muted uppercase">
+                Appearance
+              </p>
+              <SpatialThemeSwitcher />
+              <LogoutButton redirectTo="/login" className="jv-signout" />
             </div>
           </div>
-        </div>
+        </SpatialDialog>
+      ) : null}
+      {showInspector && inspector ? (
+        <SpatialDialog
+          label="Context inspector"
+          onClose={() => setShowInspector(false)}
+          className="m-auto w-[min(92vw,28rem)] rounded-(--jv-radius-sheet) p-4"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-semibold">Context</h2>
+            <button
+              type="button"
+              aria-label="Close context inspector"
+              onClick={() => setShowInspector(false)}
+              className="grid size-11 place-items-center"
+            >
+              <X className="size-5" />
+            </button>
+          </div>
+          {inspector}
+        </SpatialDialog>
       ) : null}
     </div>
+  );
+}
+
+/** Wrap viewport-oriented workspaces without changing the legacy route. */
+export function SpatialImmersiveWorkspace({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  const spatial = useIsSpatial();
+  return spatial ? (
+    <SpatialShell title={title} immersive>
+      {children}
+    </SpatialShell>
+  ) : (
+    <>{children}</>
   );
 }

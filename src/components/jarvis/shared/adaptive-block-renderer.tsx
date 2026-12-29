@@ -8,6 +8,14 @@
  */
 
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import {
+  linkedArtifactId,
+  parseAdaptiveData,
+  parseArtifactData,
+  type AdaptiveData,
+} from "@/lib/jarvis/adaptive-data";
+import { AdaptiveDataView } from "./adaptive-data-view";
 import { ArrowUpRight, FileText, ShieldAlert } from "lucide-react";
 import {
   parseAdaptiveBlocks,
@@ -16,7 +24,9 @@ import {
 
 export interface AdaptiveBlockResolver {
   onOpenApproval?: (proposalId: string) => void;
-  onOpenRef?: (dataRef: string, kind: string) => void;
+  data?: Readonly<Record<string, AdaptiveData>>;
+  artifactId?: string | null;
+  proposalIds?: readonly string[];
 }
 
 function renderSingleBlock(
@@ -51,7 +61,11 @@ function renderSingleBlock(
                   <a
                     href={item.url}
                     target={item.url.startsWith("/") ? undefined : "_blank"}
-                    rel={item.url.startsWith("/") ? undefined : "noreferrer"}
+                    rel={
+                      item.url.startsWith("/")
+                        ? undefined
+                        : "noopener noreferrer"
+                    }
                     className="inline-flex min-h-9 items-center gap-1.5 text-sm text-jv-accent hover:underline"
                   >
                     <span>{item.label}</span>
@@ -68,6 +82,12 @@ function renderSingleBlock(
       );
 
     case "report_artifact":
+      if (resolver?.artifactId !== block.artifactId)
+        return (
+          <p key={index} className="text-sm text-cd-muted">
+            Linked report is unavailable.
+          </p>
+        );
       return (
         <Link
           key={index}
@@ -92,6 +112,12 @@ function renderSingleBlock(
       );
 
     case "approval_card":
+      if (!resolver?.proposalIds?.includes(block.proposalId))
+        return (
+          <p key={index} className="text-sm text-cd-muted">
+            No matching pending approval in this response.
+          </p>
+        );
       return (
         <div
           key={index}
@@ -114,7 +140,11 @@ function renderSingleBlock(
             >
               Review change
             </button>
-          ) : null}
+          ) : (
+            <span className="text-xs text-cd-muted">
+              Use the approval card below to review.
+            </span>
+          )}
         </div>
       );
 
@@ -133,36 +163,75 @@ function renderSingleBlock(
       );
 
     default:
-      // Verified data-ref blocks (task_list, table, metric_summary, timeline, chart, map, architecture_diagram, checklist)
       return (
-        <section
-          key={index}
-          aria-label={block.title}
-          className="jv-d2 rounded-(--jv-radius-card) p-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-jv-ink">{block.title}</h3>
-            <span className="rounded-full border border-(--jv-line) bg-jv-well px-2 py-0.5 font-mono text-[11px] text-jv-muted uppercase">
-              {block.type.replace(/_/g, " ")}
-              {"mode" in block ? ` · ${block.mode}` : ""}
-            </span>
-          </div>
-          <p className="mt-2 text-xs text-jv-muted">
-            Verified data reference:{" "}
-            <code className="font-mono">{block.dataRef}</code>
-          </p>
-          {resolver?.onOpenRef ? (
-            <button
-              type="button"
-              onClick={() => resolver.onOpenRef?.(block.dataRef, block.type)}
-              className="mt-3 text-xs font-medium text-jv-accent hover:underline"
-            >
-              Open verified details
-            </button>
-          ) : null}
-        </section>
+        <ResolvedDataBlock key={index} block={block} resolver={resolver} />
       );
   }
+}
+
+type DataBlock = Extract<SafeAdaptiveBlock, { dataRef: string }>;
+
+function ResolvedDataBlock({
+  block,
+  resolver,
+}: {
+  block: DataBlock;
+  resolver?: AdaptiveBlockResolver;
+}) {
+  const local =
+    resolver?.data && Object.hasOwn(resolver.data, block.dataRef)
+      ? parseAdaptiveData(resolver.data[block.dataRef], block.type)
+      : null;
+  const artifactId = linkedArtifactId(block.dataRef, resolver?.artifactId);
+  const query = useQuery({
+    queryKey: ["jarvis", "adaptive-artifact", artifactId, block.type],
+    enabled: Boolean(artifactId) && !local,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!artifactId) return null;
+      const response = await fetch(
+        `/api/jarvis/artifacts/${encodeURIComponent(artifactId)}`,
+        { signal, cache: "no-store" },
+      );
+      if (!response.ok) throw new Error("Artifact unavailable");
+      const artifact: unknown = await response.json();
+      if (
+        !artifact ||
+        typeof artifact !== "object" ||
+        !("id" in artifact) ||
+        artifact.id !== artifactId ||
+        !("contentText" in artifact)
+      )
+        return null;
+      return parseArtifactData(artifact.contentText, block.type);
+    },
+  });
+  const data = local ?? query.data;
+  return (
+    <section
+      aria-label={block.title}
+      className="jv-d2 space-y-3 rounded-2xl border border-cd-line bg-cd-surface p-4 text-cd-text"
+    >
+      <h3 className="text-sm font-semibold">
+        {block.title}
+        {"mode" in block ? ` · ${block.mode}` : ""}
+      </h3>
+      {data ? (
+        <AdaptiveDataView
+          data={data}
+          kind={"kind" in block ? block.kind : undefined}
+          unit={"unit" in block ? block.unit : undefined}
+          attribution={"attribution" in block ? block.attribution : undefined}
+        />
+      ) : (
+        <p role="status" className="text-sm text-cd-muted">
+          {artifactId && query.isPending
+            ? "Loading linked data…"
+            : "Structured data unavailable. See the accompanying response or saved report."}
+        </p>
+      )}
+    </section>
+  );
 }
 
 export function AdaptiveBlockRenderer({

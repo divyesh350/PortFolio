@@ -15,12 +15,21 @@ from pydantic import BaseModel, Field, field_validator
 
 def _is_safe_url(value: str) -> str:
     trimmed = value.strip()
-    if not trimmed:
-        raise ValueError("URL cannot be empty")
+    if (
+        not trimmed
+        or len(trimmed) > 2048
+        or any(ord(c) <= 32 or ord(c) == 127 or c == "\\" for c in trimmed)
+    ):
+        raise ValueError("URL is empty or contains unsafe characters")
     if trimmed.startswith("/") and not trimmed.startswith("//"):
         return trimmed
     parsed = urlparse(trimmed)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
         raise ValueError(f"Unsafe URL protocol: {parsed.scheme!r}")
     return trimmed
 

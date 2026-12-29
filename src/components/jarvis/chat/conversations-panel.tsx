@@ -34,8 +34,9 @@ export default function ConversationsPanel({
     <>
       {desktopSidebarOpen || mobileDrawerOpen ? (
         <aside
+          aria-label="Chat sessions"
           className={cn(
-            "w-64 shrink-0 flex-col rounded-2xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md",
+            "jv-chat-sessions w-64 shrink-0 flex-col rounded-2xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md",
             desktopSidebarOpen ? "md:flex" : "md:hidden",
             mobileDrawerOpen
               ? "max-md:fixed max-md:inset-y-16 max-md:left-3 max-md:z-40 max-md:flex max-md:shadow-2xl"

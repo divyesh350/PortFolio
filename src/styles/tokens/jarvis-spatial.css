@@ -290,3 +290,248 @@
     transform: none !important;
   }
 }
+
+/* The workspace, not the viewport, determines whether side panels fit. */
+.jarvis-spatial .jv-shell {
+  --jv-dock-space: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+}
+.jarvis-spatial .jv-keyboard-open {
+  --jv-dock-space: 0px;
+}
+.jarvis-spatial .jv-workspace {
+  container: workspace / inline-size;
+}
+.jarvis-spatial .jv-shell-header {
+  border-width: 0 0 1px;
+  box-shadow: none;
+}
+.jarvis-spatial .jv-shell nav a[aria-current="page"] {
+  background: var(--jv-accent-soft);
+  color: var(--jv-accent);
+}
+.jarvis-spatial .jv-mobile-dock {
+  padding-inline: 4px;
+}
+.jarvis-spatial .jv-mobile-dock a[aria-current="page"] {
+  background: var(--jv-accent-soft);
+}
+.jarvis-spatial .jv-dialog {
+  color: var(--jv-ink);
+}
+.jarvis-spatial .jv-dialog::backdrop {
+  background: var(--jv-scrim);
+}
+.jarvis-spatial .jv-shell-immersive .jv-hud-stage,
+.jarvis-spatial .jv-shell-immersive .jv-chat-stage {
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.jarvis-spatial .jv-hud-stage {
+  background: var(--jv-core-glow), var(--jv-bg);
+}
+.jarvis-spatial .jv-hud-stage::before {
+  display: none;
+}
+.jarvis-spatial .jv-hud-heading h1 {
+  font-size: 1.375rem;
+  letter-spacing: -0.025em;
+  text-transform: none;
+}
+.jarvis-spatial .jv-hud-stage .jv-hud-left,
+.jarvis-spatial .jv-hud-stage .jv-hud-right {
+  bottom: 1rem;
+}
+.jarvis-spatial .jv-hud-stage :is(.jv-hud-left, .jv-hud-right) > section {
+  background: var(--jv-surface);
+  border-color: var(--jv-line);
+  border-top-color: var(--jv-rim-top);
+  border-radius: var(--jv-radius-card);
+  box-shadow: var(--jv-shadow-d2);
+}
+.jarvis-spatial .jv-brain-tabs {
+  position: absolute;
+  inset: auto auto 0.75rem 0.75rem;
+}
+.jarvis-spatial .jv-brain-stage:not([data-view="graph"]) .jv-brain-tabs {
+  inset: 0.75rem auto auto 0.75rem;
+}
+.jarvis-spatial .jv-brain-stage:not([data-view="graph"]) .jv-legacy-nav {
+  padding: 1.75rem 0;
+}
+.jarvis-spatial .jv-brain-stage[data-view="graph"] .jv-hud-left {
+  bottom: 3.8rem;
+}
+.jarvis-spatial .jv-chat-stage {
+  background: var(--jv-bg);
+}
+.jarvis-spatial .jv-chat-composer {
+  border: 1px solid var(--jv-line);
+  border-top-color: var(--jv-rim-top);
+  border-radius: var(--jv-radius-card);
+  background: var(--jv-glass);
+  box-shadow: var(--jv-shadow-d3);
+  padding: 0.75rem;
+  flex-shrink: 0;
+}
+.jarvis-spatial .jv-chat-sessions,
+.jarvis-spatial .jv-chat-context {
+  background: var(--jv-surface);
+  border-radius: var(--jv-radius-card);
+  box-shadow: var(--jv-shadow-d2);
+}
+
+/* Existing functional route cards share the satin material while controls and
+   nested wells retain their inset treatment. This is intentionally scoped to
+   Jarvis; the Admin command deck and portfolio stay on their own tokens. */
+.jarvis-spatial
+  .jv-workspace
+  :where(section, article, aside, div)[class~="border-cd-line"]:is(
+    [class~="bg-cd-surface"],
+    [class~="bg-cd-surface/80"],
+    [class~="bg-cd-surface/85"],
+    [class~="bg-cd-surface/90"],
+    [class~="bg-cd-surface/95"]
+  ) {
+  background-color: var(--jv-surface);
+  border-top-color: var(--jv-rim-top);
+  box-shadow: var(--jv-shadow-d2);
+}
+.jarvis-spatial
+  .jv-workspace
+  :where(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+    textarea,
+    select
+  ) {
+  max-width: 100%;
+  color: var(--jv-ink);
+}
+.jarvis-spatial .jv-workspace :where(input, textarea)::placeholder {
+  color: var(--jv-muted);
+}
+.jarvis-spatial .jv-workspace :where(h1, h2, h3, p, dd, td) {
+  overflow-wrap: anywhere;
+}
+.jarvis-spatial .jv-workspace :where(table) {
+  max-width: 100%;
+}
+.jarvis-spatial .jv-login {
+  background: var(--jv-core-glow), var(--jv-bg);
+}
+.jarvis-spatial .jv-login > div {
+  background: transparent;
+}
+.jarvis-spatial .jv-login [class~="bg-cd-surface"][class~="border-cd-line"] {
+  border-radius: var(--jv-radius-sheet);
+  border-top-color: var(--jv-rim-top);
+  box-shadow: var(--jv-shadow-d3);
+}
+.jarvis-spatial .jv-test-workspace {
+  min-width: 0;
+}
+.jarvis-spatial .jv-workspace :where([class~="hover:text-white"]):hover {
+  color: var(--jv-accent);
+}
+.jarvis-spatial[data-opaque="true"] :where([class*="backdrop-blur"]) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .jarvis-spatial :where([class*="backdrop-blur"], .jv-d3) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+@media (max-width: 1279px) {
+  .jarvis-spatial aside[aria-label="Primary navigation"] .jv-signout span {
+    display: none;
+  }
+}
+@container workspace (max-width: 1099px) {
+  .jarvis-spatial .jv-hud-stage :is(.jv-hud-heading, .jv-hud-composer) {
+    inset-inline: 0.75rem;
+  }
+  .jarvis-spatial .jv-hud-stage .jv-hud-switch {
+    display: flex;
+  }
+  .jarvis-spatial .jv-hud-stage .jv-hud-switch button {
+    min-height: 36px;
+    padding-inline: 0.5rem;
+  }
+  .jarvis-spatial .jv-hud-stage :is(.jv-hud-left, .jv-hud-right) {
+    display: none;
+    inset: 8.5rem 0.75rem 6rem;
+    width: auto;
+    z-index: 25;
+    border-radius: var(--jv-radius-card);
+    padding: 0.25rem;
+    background: var(--jv-bg);
+    overflow-y: auto;
+  }
+  .jarvis-spatial
+    .jv-hud-stage:is([data-pane="left"], [data-pane="filters"])
+    .jv-hud-left,
+  .jarvis-spatial
+    .jv-hud-stage:is([data-pane="right"], [data-pane="inspect"])
+    .jv-hud-right {
+    display: flex;
+  }
+  .jarvis-spatial .jv-brain-stage[data-view="graph"] .jv-brain-tabs {
+    inset: auto auto 0.5rem 0.75rem;
+  }
+  .jarvis-spatial .jv-brain-stage .jv-hud-composer {
+    bottom: 3.6rem;
+  }
+}
+@container workspace (max-width: 1100px) {
+  .jarvis-spatial .jv-chat-stage .jv-chat-context {
+    position: absolute;
+    inset: 0.75rem 0.75rem 0.75rem auto;
+    max-width: calc(100% - 1.5rem);
+    z-index: 40;
+  }
+}
+@container workspace (max-width: 630px) {
+  .jarvis-spatial .jv-chat-stage .jv-chat-sessions {
+    max-width: calc(100% - 1.5rem);
+  }
+  .jarvis-spatial .jv-chat-composer {
+    padding: 0.5rem;
+  }
+}
+
+.jarvis-spatial .jv-brain-hover {
+  left: min(var(--jv-hover-x, 100%), calc(100% - min(18rem, 95%))) !important;
+  max-width: 95%;
+}
+@media (max-width: 767px) {
+  .jarvis-spatial .jv-media-player {
+    bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (max-width: 1279px) {
+  .jarvis-spatial aside[aria-label="Primary navigation"] .jv-signout span {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container workspace (max-width: 1099px) {
+  .jarvis-spatial .ja-hud:not([data-pane="core"]) :is(.ja-dock, .ja-orbit) {
+    display: none;
+  }
+  .jarvis-spatial .jv-hud-stage .jv-hud-heading {
+    max-width: calc(100% - 1.5rem);
+  }
+  .jarvis-spatial .jv-hud-stage .jv-hud-heading .truncate {
+    max-width: min(78vw, 25rem);
+  }
+}

@@ -410,7 +410,7 @@ export function MediaPlayerBar() {
     <aside
       aria-label="JARVIS Shared Media Player"
       className={cn(
-        "fixed right-3 z-30 rounded-xl border border-cd-line-strong bg-cd-surface/95 text-cd-text shadow-xl backdrop-blur-md transition-[width,bottom,padding]",
+        "jv-media-player fixed right-3 z-30 rounded-xl border border-cd-line-strong bg-cd-surface/95 text-cd-text shadow-xl backdrop-blur-md transition-[width,bottom,padding]",
         composerCleared ? "bottom-20" : "bottom-3",
         minimized
           ? "w-auto max-w-52 px-2.5 py-1"
