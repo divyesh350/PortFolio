@@ -543,11 +543,32 @@ async def select_candidate_models(
             eff_provider = (str(ov.get("provider") or "").strip().lower()) or None
             eff_model = (str(ov.get("model") or "").strip()) or None
 
+    # Local JARVIS Core eligibility gate: never allow provider_override="local"
+    # to bypass certification, kill-switch, mode, or capability gates.
+    from app.services.local_inference import (
+        check_profile_eligibility,
+        is_breaker_open,
+        is_kill_switch_active,
+    )
+
+    local_eligible = False
+    if (
+        "local" in keys
+        and not require_tools
+        and not require_write_safe
+        and not require_streaming
+        and not await is_kill_switch_active(redis_client)
+        and not (redis_client is not None and await is_breaker_open(redis_client))
+    ):
+        ok_local, _local_reason, _manifest = check_profile_eligibility(task_type)
+        local_eligible = ok_local
+
     paid_allowed = policy in PAID_POLICIES
     pool = [
         m
         for m in MODEL_CATALOG
         if m.provider in keys
+        and (m.provider != "local" or local_eligible)
         and (paid_allowed or m.tier == "free")
         and (not require_tools or (m.supports_tools and not m.is_reasoning))
         and (not require_write_safe or m.write_safe)
@@ -1174,16 +1195,21 @@ async def call_llm(
                     if spec.provider == "local":
                         from app.services.local_inference import invoke_local_chat
 
+                        # Reserve time for cloud fallback inside the absolute deadline.
+                        local_timeout = min(http_timeout, max(1.0, remaining - 2.0))
                         local_res = await invoke_local_chat(
                             messages=messages_oa,
                             model_id=spec.model_id,
                             max_tokens=eff_max_tokens,
                             temperature=eff_temp,
-                            timeout_s=http_timeout,
+                            timeout_s=local_timeout,
                             expect_json=bool(json_schema),
+                            redis_client=redis_client,
+                            require_qualification=True,
+                            profile=eff_task,
                         )
                         if local_res is None:
-                            # Overload, timeout, or invalid output -> fall back cleanly to cloud
+                            # Overload, timeout, unqualified, or invalid output -> cloud fallback
                             break
                         res = local_res
                     elif spec.provider == "gemini":

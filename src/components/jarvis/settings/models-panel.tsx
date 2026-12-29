@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import LocalModelStatusPanel from "./local-model-status-panel";
 import type { SettingsWorkspace } from "./use-settings-workspace";
 export default function ModelsPanel({
   formData,
@@ -197,6 +198,7 @@ export default function ModelsPanel({
           </div>
         ) : null}
       </section>
+      <LocalModelStatusPanel />
     </>
   );
 }

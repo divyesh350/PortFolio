@@ -203,6 +203,13 @@ async def run_dynamic_specialist(
     prior_ev = dict(prior_ckpt.get("evidenceById") or {})
     prior_results = list(prior_ckpt.get("results") or [])
     prior_steps = list(prior_ckpt.get("completedStepIds") or [])
+    prior_usage = dict(getattr(task, "cumulativeUsageJson", None) or {})
+    prior_remaining = dict(getattr(task, "remainingBudgetJson", None) or {})
+    steps_used_so_far = int(prior_usage.get("stepsUsed", 0) or 0)
+    tool_calls_used_so_far = int(prior_usage.get("toolCallsUsed", 0) or 0)
+    # Retries only spend remaining budget; never reset to a fresh full budget.
+    max_steps = max(1, 6 - steps_used_so_far)
+    max_tool_calls = max(0, 6 - tool_calls_used_so_far)
 
     role_map = {
         "research": "research",
@@ -229,7 +236,18 @@ async def run_dynamic_specialist(
         if check_cancel is not None:
             await check_cancel()
         ev_refs = list((state.get("evidence_by_id") or {}).values())
-        if not state.get("results") and spec.agent_role == "research" and not ev_refs:
+        tool_schemas = state.get("tool_schemas") or []
+        authorized_names = {
+            str(s.get("name")) for s in tool_schemas if isinstance(s, dict) and s.get("name")
+        }
+        # Bounded model-decide: only invoke an authorized schema; never a hard-coded
+        # tool absent from the live catalog. Research uses web_search when authorized.
+        if (
+            not state.get("results")
+            and spec.agent_role == "research"
+            and not ev_refs
+            and "web_search" in authorized_names
+        ):
             return {
                 "outcome": "tool",
                 "pending_calls": [
@@ -239,6 +257,13 @@ async def run_dynamic_specialist(
                         "arguments": {"query": spec.objective[:240]},
                     }
                 ],
+            }
+        if not state.get("results") and spec.agent_role == "research" and not ev_refs:
+            # Research requested but no read tool is authorized in this catalog.
+            return {
+                "outcome": "failed",
+                "error_code": "NO_AUTHORIZED_READ_TOOL",
+                "final_text": "No authorized read tool is available for this research task.",
             }
         snippets = "\n".join(
             f"[{i}] {e.get('source_title')} — {e.get('excerpt')}" for i, e in enumerate(ev_refs, 1)
@@ -269,6 +294,14 @@ async def run_dynamic_specialist(
                 "evidenceRefs": sorted((state.get("evidence_by_id") or {}).keys()),
                 "evidenceById": dict(state.get("evidence_by_id") or {}),
                 "results": list(state.get("results") or []),
+                "stepsUsed": steps_used_so_far + int(state.get("step_count", 0) or 0),
+                "toolCallsUsed": tool_calls_used_so_far + int(state.get("tool_call_count", 0) or 0),
+                "remainingBudgetJson": dict(prior_remaining),
+                "cumulativeUsageJson": {
+                    "stepsUsed": steps_used_so_far + int(state.get("step_count", 0) or 0),
+                    "toolCallsUsed": tool_calls_used_so_far
+                    + int(state.get("tool_call_count", 0) or 0),
+                },
                 "lastVerifiedProgress": f"{len(state.get('evidence_by_id') or {})} evidence ref(s) collected",
             }
         )
@@ -294,8 +327,8 @@ async def run_dynamic_specialist(
         db=db,
         redis=redis,
         on_checkpoint=_ckpt_hook,
-        max_steps=6,
-        max_tool_calls=6,
+        max_steps=max_steps,
+        max_tool_calls=max_tool_calls,
     )
     ev_models = {k: EvidenceRef.model_validate(v) for k, v in (sub.evidence_by_id or {}).items()}
     verdict = await verify_specialist_result(

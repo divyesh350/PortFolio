@@ -15,7 +15,9 @@ from app.core.utils import AccountScope, account_context
 from app.db.models.workflow import DurableTaskRun as Task
 from app.db.models.workflow import JarvisOutboxEvent as Event
 from app.db.session import apply_rls_scope
+from app.services.agent_runtime.broker import BrokerContext
 from app.services.agent_runtime.contracts import RunState, RuntimeEventType
+from app.services.agent_runtime.receipts_pg import PgReceiptStore
 from app.services.agent_runtime.specialist import research, run_dynamic_specialist
 from app.services.agent_runtime.task_service import (
     claim_task,
@@ -43,6 +45,51 @@ TASK_HANDLERS = {
 
 async def bind(db, scope):
     await apply_rls_scope(db, tenant_id=scope.tenant_id, owner_id=scope.owner_id)
+
+
+class _ScopedPgReceiptStore:
+    """PgReceiptStore backed by short-lived RLS-bound sessions per operation.
+
+    Dynamic specialists run outside a long-lived claim DB session, so each
+    receipt lookup/store/proposal opens its own scoped session instead of
+    sharing a single connection across the worker.
+    """
+
+    def __init__(self, maker, scope) -> None:
+        self._maker = maker
+        self._scope = scope
+
+    async def find_completed(self, scope_key: str, run_id: str, call_id: str):
+        async with self._maker() as db:
+            await bind(db, self._scope)
+            return await PgReceiptStore(db).find_completed(scope_key, run_id, call_id)
+
+    async def store_completed(self, scope_key: str, run_id: str, call_id: str, result) -> None:
+        async with self._maker() as db:
+            await bind(db, self._scope)
+            await PgReceiptStore(db).store_completed(scope_key, run_id, call_id, result)
+
+    async def create_or_find_proposal(self, ctx, definition, args, call_id):
+        async with self._maker() as db:
+            await bind(db, self._scope)
+            scoped_ctx = BrokerContext(
+                policy_ctx=ctx.policy_ctx,
+                run_id=ctx.run_id,
+                conversation_id=ctx.conversation_id,
+                task_id=ctx.task_id,
+                approved_proposal_id=ctx.approved_proposal_id,
+                expected_schema_digest=ctx.expected_schema_digest,
+                catalog_generation=ctx.catalog_generation,
+                operation_key=ctx.operation_key,
+                free_only=ctx.free_only,
+                channel=ctx.channel,
+                db=db,
+                redis=ctx.redis,
+                extras=dict(ctx.extras or {}),
+            )
+            return await PgReceiptStore(db).create_or_find_proposal(
+                scoped_ctx, definition, args, call_id
+            )
 
 
 async def record(db, scope, task, event, redis_client=None):
@@ -216,11 +263,16 @@ async def execute(maker, redis, scope, task_id):
             merged.update(ckpt)
             crow.lastCheckpointJson = merged
             crow.checkpointVersion = int(getattr(crow, "checkpointVersion", 0) or 0) + 1
+            if isinstance(ckpt.get("remainingBudgetJson"), dict):
+                crow.remainingBudgetJson = ckpt["remainingBudgetJson"]
+            if isinstance(ckpt.get("cumulativeUsageJson"), dict):
+                crow.cumulativeUsageJson = ckpt["cumulativeUsageJson"]
             crow.updatedAt = datetime.now(UTC)
             await record(cdb, scope, crow, RuntimeEventType.TASK_UPDATED, redis_client=redis)
             await cdb.commit()
 
     handler = TASK_HANDLERS.get(task_snapshot.kind, run_dynamic_specialist)
+    scoped_receipts = _ScopedPgReceiptStore(maker, scope)
     if handler is run_dynamic_specialist:
         work = asyncio.create_task(
             handler(
@@ -231,6 +283,7 @@ async def execute(maker, redis, scope, task_id):
                 _short_llm,
                 check_cancel=_check_cancel,
                 on_checkpoint=_persist_checkpoint,
+                receipts=scoped_receipts,
             )
         )
     else:

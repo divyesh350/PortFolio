@@ -176,6 +176,35 @@ class Settings(BaseSettings):
         default=4, ge=1, le=12, alias="JARVIS_CATALOG_SCHEMA_LIMIT"
     )
 
+    # Optional local JARVIS Core (llama.cpp AVX) settings — STRICTLY OFF by default.
+    jarvis_local_inference: bool = Field(default=False, alias="JARVIS_LOCAL_INFERENCE")
+    jarvis_local_mode: str = Field(default="off", alias="JARVIS_LOCAL_MODE")
+    jarvis_local_base_url: str = Field(
+        default="http://jarvis-core:8080/v1", alias="JARVIS_LOCAL_BASE_URL"
+    )
+    jarvis_local_model_id: str = Field(default="jarvis-core-v1", alias="JARVIS_LOCAL_MODEL_ID")
+    jarvis_local_manifest_path: str = Field(
+        default="/run/jarvis-models/active-manifest.json", alias="JARVIS_LOCAL_MANIFEST_PATH"
+    )
+    jarvis_local_max_concurrent: int = Field(
+        default=1, ge=1, le=4, alias="JARVIS_LOCAL_MAX_CONCURRENT"
+    )
+    jarvis_local_timeout_s: float = Field(
+        default=15.0, ge=1.0, le=60.0, alias="JARVIS_LOCAL_TIMEOUT_S"
+    )
+    jarvis_local_queue_timeout_s: float = Field(
+        default=0.25, ge=0.05, le=5.0, alias="JARVIS_LOCAL_QUEUE_TIMEOUT_S"
+    )
+    jarvis_local_health_interval_s: int = Field(
+        default=30, ge=5, le=300, alias="JARVIS_LOCAL_HEALTH_INTERVAL_S"
+    )
+    jarvis_local_health_ttl_s: int = Field(
+        default=90, ge=15, le=600, alias="JARVIS_LOCAL_HEALTH_TTL_S"
+    )
+    jarvis_local_canary_percent: int = Field(
+        default=0, ge=0, le=100, alias="JARVIS_LOCAL_CANARY_PERCENT"
+    )
+
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""
         return to_asyncpg_url(self.database_url)

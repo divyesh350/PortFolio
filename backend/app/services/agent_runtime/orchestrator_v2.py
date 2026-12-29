@@ -56,7 +56,9 @@ class PreparedLeadTurn:
     interpretation: InterpretationRecord
     policy_ctx: PolicyContext
     discovery: DiscoveryResult
-    selected_strategy: Literal["direct", "react", "plan", "parallel_plan"] = "direct"
+    selected_strategy: Literal[
+        "direct", "clarify", "react", "plan", "parallel_plan", "delegate"
+    ] = "direct"
     warnings: list[str] = field(default_factory=list)
 
 
@@ -102,15 +104,48 @@ async def prepare_lead_turn(
         connected_connectors=connected_connectors,
         free_only=free_only,
     )
-    strategy: Literal["direct", "react", "plan", "parallel_plan"] = (
-        "direct" if not disc.matched_names else "react"
-    )
+    strategy = _select_lead_strategy(interp, disc)
     return PreparedLeadTurn(
         interpretation=interp,
         policy_ctx=policy_ctx,
         discovery=disc,
         selected_strategy=strategy,
     )
+
+
+def _select_lead_strategy(
+    interp: InterpretationRecord, disc: DiscoveryResult
+) -> Literal["direct", "clarify", "react", "plan", "parallel_plan", "delegate"]:
+    """Choose the minimal sufficient bounded strategy for the lead turn.
+
+    Deterministic guards narrow the choice but never hard-code an agent by keyword.
+    Simple greetings/tutoring select "direct" with zero tool calls.
+    """
+    # Explicit ambiguity or a request for clarification always short-circuits to clarify.
+    if interp.needs_clarification or interp.clarification is not None:
+        return "clarify"
+    # No applicable tools -> pure direct reply, no mandatory preflight hops.
+    if not disc.matched_names:
+        return "direct"
+    text = (interp.original_text or "").lower()
+    # Delegation signals: background/delegated multi-step work the lead should not execute inline.
+    delegation_hints = (
+        "delegate",
+        "background",
+        "schedule",
+        "run in the background",
+        "as a task",
+    )
+    if any(hint in text for hint in delegation_hints) and len(disc.matched_names) > 1:
+        return "delegate"
+    # Multiple matched capabilities -> plan; independent hints -> parallel_plan.
+    if len(disc.matched_names) > 1:
+        independent_hints = ("and ", "also ", "then ", "after that", "both ")
+        if any(hint in text for hint in independent_hints):
+            return "parallel_plan"
+        return "plan"
+    # Single applicable capability -> bounded ReAct step.
+    return "react"
 
 
 async def run_lead_turn_v2(
@@ -154,7 +189,18 @@ async def run_lead_turn_v2(
         else None
     )
     hist = list(messages or [])
-    extra_constraints: list[str] = list(prepared.interpretation.prohibitions)
+    # Preserve immutable original_text, interpreted intent, language, explicit
+    # negations (prohibitions), and constraints in the mandatory context so the
+    # model never drops policy-relevant signals during budgeting/compaction.
+    interp = prepared.interpretation
+    extra_constraints: list[str] = list(interp.prohibitions)
+    if interp.language and interp.language != "auto":
+        extra_constraints.append(f"language={interp.language}")
+    if (
+        interp.normalized_intent
+        and interp.normalized_intent.strip() != interp.original_text.strip()
+    ):
+        extra_constraints.append(f"interpreted_intent={interp.normalized_intent.strip()}")
     grant = default_grant_for_role("react_step", purpose="lead_turn")
     packet = assemble_role_context(
         grant=grant,

@@ -11,7 +11,7 @@ services:
     build:
       context: .
       dockerfile: ml/inference/Dockerfile.llama-avx
-    container_name: jarvis-core
+    container_name: ${JARVIS_LOCAL_CONTAINER_NAME:-jarvis-core}
     restart: unless-stopped
     cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
     mem_limit: 3g
@@ -34,7 +34,7 @@ services:
       - "--model"
       - "/models/${JARVIS_LOCAL_MODEL_FILE:-JARVIS-Core-v1-Q4_K_M.gguf}"
       - "--alias"
-      - "jarvis-core-v1"
+      - "${JARVIS_LOCAL_MODEL_ID:-jarvis-core-v1}"
       - "--host"
       - "0.0.0.0"
       - "--port"

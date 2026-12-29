@@ -47,20 +47,170 @@ def test_gguf_header_and_sha256(tmp_path: Path) -> None:
     assert verify_artifact_checksum(fake, "0" * 64) is False
 
 
+def _write_report(
+    path: Path,
+    *,
+    artifact_sha256: str,
+    schema_hash: str,
+    catalog_contract_hash: str,
+    passed: bool = True,
+    timestamp: str | None = None,
+) -> Path:
+    import json
+    from datetime import UTC, datetime
+
+    payload = {
+        "provenance": {
+            "artifact_sha256": artifact_sha256,
+            "contract_hash": schema_hash,
+            "catalog_contract_hash": catalog_contract_hash,
+            "timestamp": timestamp or datetime.now(UTC).isoformat(),
+        },
+        "promotion_gate": {"passed": passed, "reasons": [] if passed else ["failed"]},
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
 def test_registry_promote_gate_and_rollback(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
     reg = ModelRegistry(tmp_path)
-    reg.register("v1", {"sha256": "aaa"})
-    reg.register("v2", {"sha256": "bbb"})
+    art1 = tmp_path / "v1.gguf"
+    art2 = tmp_path / "v2.gguf"
+    art1.write_bytes(b"GGUF-v1-bytes")
+    art2.write_bytes(b"GGUF-v2-bytes")
+    sha1 = compute_sha256(art1)
+    sha2 = compute_sha256(art2)
+    schema_h = "schema-hash-v2-0001"
+    cat_h = "catalog-hash-v2-0001"
 
-    with pytest.raises(RuntimeError):
-        reg.promote("v1", eval_gate_passed=False)
+    reg.register("v1", {"artifact_sha256": sha1, "artifact_filename": "v1.gguf"})
+    reg.register("v2", {"artifact_sha256": sha2, "artifact_filename": "v2.gguf"})
 
-    reg.promote("v1", eval_gate_passed=True)
-    reg.promote("v2", eval_gate_passed=True)
-    assert reg.active()["sha256"] == "bbb"
+    # Bare boolean self-promotion must be rejected
+    with pytest.raises(RuntimeError, match="bare boolean rejected"):
+        reg.promote("v1", eval_gate_passed=True)
 
+    # Failed gate report rejected
+    bad_rep = _write_report(
+        tmp_path / "bad.json",
+        artifact_sha256=sha1,
+        schema_hash=schema_h,
+        catalog_contract_hash=cat_h,
+        passed=False,
+    )
+    with pytest.raises(RuntimeError, match="promotion gate did not pass"):
+        reg.promote_profile(
+            "v1",
+            profile="classify",
+            eval_report_path=bad_rep,
+            schema_hash=schema_h,
+            catalog_contract_hash=cat_h,
+            approved_by="divyesh",
+            artifact_path=art1,
+        )
+
+    # Stale report rejected
+    stale_ts = (datetime.now(UTC) - timedelta(days=120)).isoformat()
+    stale_rep = _write_report(
+        tmp_path / "stale.json",
+        artifact_sha256=sha1,
+        schema_hash=schema_h,
+        catalog_contract_hash=cat_h,
+        timestamp=stale_ts,
+    )
+    with pytest.raises(RuntimeError, match="stale"):
+        reg.promote_profile(
+            "v1",
+            profile="classify",
+            eval_report_path=stale_rep,
+            schema_hash=schema_h,
+            catalog_contract_hash=cat_h,
+            approved_by="divyesh",
+            artifact_path=art1,
+        )
+
+    # Tampered artifact SHA rejected
+    good_rep1 = _write_report(
+        tmp_path / "good1.json",
+        artifact_sha256=sha1,
+        schema_hash=schema_h,
+        catalog_contract_hash=cat_h,
+    )
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        reg.promote_profile(
+            "v1",
+            profile="classify",
+            eval_report_path=good_rep1,
+            schema_hash=schema_h,
+            catalog_contract_hash=cat_h,
+            approved_by="divyesh",
+            artifact_path=art2,
+        )
+
+    # Valid per-profile promotions + atomic active-manifest.json
+    reg.promote_profile(
+        "v1",
+        profile="classify",
+        eval_report_path=good_rep1,
+        schema_hash=schema_h,
+        catalog_contract_hash=cat_h,
+        approved_by="divyesh",
+        artifact_path=art1,
+        target_status="active",
+    )
+    good_rep2 = _write_report(
+        tmp_path / "good2.json",
+        artifact_sha256=sha2,
+        schema_hash=schema_h,
+        catalog_contract_hash=cat_h,
+    )
+    reg.promote_profile(
+        "v2",
+        profile="classify",
+        eval_report_path=good_rep2,
+        schema_hash=schema_h,
+        catalog_contract_hash=cat_h,
+        approved_by="divyesh",
+        artifact_path=art2,
+        target_status="active",
+    )
+    assert reg.active()["artifact_sha256"] == sha2
+    assert reg.active_manifest_path.is_file()
+
+    # Roll back to previous qualified v1
     reg.rollback()
-    assert reg.active()["sha256"] == "aaa"
+    assert reg.active()["artifact_sha256"] == sha1
+
+    # Rolling back with no remaining qualified version falls back to cloud-only (None)
+    reg.rollback()
+    assert reg.active() is None
+    assert not reg.active_manifest_path.is_file()
+
+
+def test_registry_mismatch_contract_hash_rejected(tmp_path: Path) -> None:
+    reg = ModelRegistry(tmp_path)
+    art = tmp_path / "v1.gguf"
+    art.write_bytes(b"GGUF-bytes")
+    sha = compute_sha256(art)
+    reg.register("v1", {"artifact_sha256": sha, "artifact_filename": "v1.gguf"})
+    rep = _write_report(
+        tmp_path / "rep.json",
+        artifact_sha256=sha,
+        schema_hash="schema-old",
+        catalog_contract_hash="cat-ok",
+    )
+    with pytest.raises(RuntimeError, match="schema_hash"):
+        reg.promote_profile(
+            "v1",
+            profile="classify",
+            eval_report_path=rep,
+            schema_hash="schema-new",
+            catalog_contract_hash="cat-ok",
+            approved_by="divyesh",
+            artifact_path=art,
+        )
 
 
 def test_hf_upload_blocked_without_approval(tmp_path: Path) -> None:
