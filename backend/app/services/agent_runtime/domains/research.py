@@ -22,6 +22,7 @@ Created: 2026-12-29
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -138,13 +139,9 @@ async def execute_web_search_tool(
 ) -> ToolResult:
     """Execute capability-selected web search reusing `research_tools.web_search`."""
     cands = [
-        ProviderCandidate(
-            **{
-                **p.__dict__,
-                "configured": (
-                    configured_providers is None or p.provider_id in configured_providers
-                ),
-            }
+        replace(
+            p,
+            configured=(configured_providers is None or p.provider_id in configured_providers),
         )
         for p in RESEARCH_PROVIDERS
         if p.capability == "web.search"

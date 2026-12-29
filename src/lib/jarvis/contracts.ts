@@ -11,8 +11,11 @@ import { z } from "zod";
 export const RunStateSchema = z.enum([
   "queued",
   "running",
+  "paused",
+  "waiting_retry",
   "waiting_approval",
   "waiting_input",
+  "reconcile_required",
   "succeeded",
   "partial",
   "failed",
@@ -32,6 +35,14 @@ export const TaskSummarySchema = z.object({
   phase: z.string().nullable().optional(),
   attempt: z.number().int().nonnegative().default(0),
   maxAttempts: z.number().int().positive().default(3),
+  goalVersion: z.number().int().nonnegative().optional(),
+  planRevision: z.number().int().nonnegative().optional(),
+  checkpointVersion: z.number().int().nonnegative().optional(),
+  completedSteps: z.array(z.string()).optional(),
+  remainingSteps: z.array(z.string()).optional(),
+  evidenceCount: z.number().int().nonnegative().optional(),
+  partialAvailable: z.boolean().optional(),
+  nextRetryAt: z.string().nullable().optional(),
   resultText: z.string().nullable().optional(),
   resultRef: z.string().nullable().optional(),
   errorCode: z.string().nullable().optional(),
@@ -90,6 +101,27 @@ export const MemoryStatsSchema = z.object({
 });
 
 export type MemoryStats = z.infer<typeof MemoryStatsSchema>;
+
+export const McpConnectionItemSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  displayName: z.string(),
+  transport: z.enum(["streamable_http", "composio"]),
+  endpointUrl: z.string(),
+  protocolRevision: z.string().default("2025-11-25"),
+  status: z.enum(["connected", "auth_required", "degraded", "revoked"]),
+  activeGeneration: z.number().int().nonnegative().default(0),
+  discoveredToolCount: z.number().int().nonnegative().default(0),
+  lastErrorCode: z.string().nullable().optional(),
+  lastRefreshedAt: z.string().nullable().optional(),
+});
+
+export type McpConnectionItem = z.infer<typeof McpConnectionItemSchema>;
+
+export const McpConnectionListResponseSchema = z.object({
+  enabled: z.boolean(),
+  items: z.array(McpConnectionItemSchema),
+});
 
 export const JournalEventSchema = z.object({
   eventId: z.string().optional(),

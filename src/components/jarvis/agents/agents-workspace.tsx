@@ -8,6 +8,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { GithubReader } from "./github-reader";
+import { McpConnectionsPanel } from "./mcp-connections-panel";
 import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
 import { StatusPill } from "@/components/jarvis/shared/status-pill";
 import { AgentListResponseSchema } from "@/lib/jarvis/contracts";
@@ -46,6 +47,7 @@ export function AgentsWorkspace() {
         </p>
       </header>
       <GithubReader />
+      <McpConnectionsPanel />
 
       {query.isLoading ? (
         <div

@@ -8,13 +8,17 @@ from sqlalchemy import select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.core.utils import resolve_account_scope
-from app.db.models.mcp import McpConnection
+from app.db.models.mcp import McpConnection, McpToolSnapshot
 from app.services.agent_runtime.adapters.github_mcp import Repo, connection, list_prs
 from app.services.agent_runtime.catalog.mcp_lifecycle import (
     create_mcp_connection,
+    refresh_connection_inventory,
     revoke_mcp_connection,
 )
-from app.services.agent_runtime.catalog.mcp_transport import McpValidationError
+from app.services.agent_runtime.catalog.mcp_transport import (
+    McpValidationError,
+    list_mcp_tools_http,
+)
 from app.services.feature_flags import composio_enabled, dynamic_mcp_enabled
 from app.services.secrets import resolve_secret
 
@@ -32,8 +36,17 @@ class McpCreateRequest(BaseModel):
     protocolRevision: str = Field(default="2025-11-25", max_length=32)
 
 
+class McpPolicyUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str | None = Field(default=None, pattern=r"^(connected|degraded|revoked)$")
+    trustedRiskMap: dict[str, str] | None = None
+    allowedCapabilities: list[str] | None = None
+
+
 @mcp_router.get("")
 async def list_mcp_connections(admin: SignedInAdmin, db: DatabaseSession):
+    from sqlalchemy import func
+
     scope = resolve_account_scope(admin)
     rows = (
         (
@@ -47,9 +60,21 @@ async def list_mcp_connections(admin: SignedInAdmin, db: DatabaseSession):
         .scalars()
         .all()
     )
-    return {
-        "enabled": dynamic_mcp_enabled(),
-        "items": [
+    items = []
+    for r in rows:
+        tool_count = int(
+            (
+                await db.execute(
+                    select(func.count(McpToolSnapshot.id)).where(
+                        McpToolSnapshot.connectionId == r.id,
+                        McpToolSnapshot.generation == r.activeGeneration,
+                        McpToolSnapshot.isActive.is_(True),
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        items.append(
             {
                 "id": r.id,
                 "slug": r.slug,
@@ -59,10 +84,97 @@ async def list_mcp_connections(admin: SignedInAdmin, db: DatabaseSession):
                 "protocolRevision": r.protocolRevision,
                 "status": r.status,
                 "activeGeneration": r.activeGeneration,
+                "discoveredToolCount": tool_count,
+                "grant": r.grantJson or {},
+                "lastErrorCode": r.lastErrorCode,
                 "lastRefreshedAt": r.lastRefreshedAt.isoformat() if r.lastRefreshedAt else None,
             }
-            for r in rows
-        ],
+        )
+    return {"enabled": dynamic_mcp_enabled(), "items": items}
+
+
+@mcp_router.post("/{connection_id}/refresh")
+async def refresh_mcp_connection_route(
+    connection_id: str, admin: SignedInAdmin, db: DatabaseSession
+):
+    if not dynamic_mcp_enabled():
+        raise HTTPException(403, "Dynamic MCP plugins are disabled (JARVIS_DYNAMIC_MCP_ENABLED).")
+    scope = resolve_account_scope(admin)
+    conn = (
+        await db.execute(
+            select(McpConnection).where(
+                McpConnection.id == connection_id,
+                McpConnection.tenantId == scope.tenant_id,
+                McpConnection.ownerId == scope.owner_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if conn is None:
+        raise HTTPException(404, "MCP connection not found.")
+    headers: dict[str, str] = {}
+    if conn.credentialSecretRef:
+        secret_val = await resolve_secret(db, conn.credentialSecretRef)
+        if secret_val:
+            headers["Authorization"] = f"Bearer {secret_val}"
+    grant = conn.grantJson if isinstance(conn.grantJson, dict) else {}
+    risk_map = grant.get("trustedRiskMap") if isinstance(grant.get("trustedRiskMap"), dict) else {}
+
+    async def _list_page(cursor: str | None) -> dict[str, object]:
+        del cursor
+        tools = await list_mcp_tools_http(conn.endpointUrl, headers=headers)
+        return {"tools": tools, "nextCursor": None}
+
+    ok, gen, reason = await refresh_connection_inventory(
+        db,
+        scope=scope,
+        connection_id=conn.id,
+        list_page_fn=_list_page,
+        trusted_risk_map=risk_map,
+    )
+    await db.commit()
+    return {"id": conn.id, "published": ok, "activeGeneration": gen, "reason": reason}
+
+
+@mcp_router.patch("/{connection_id}/policy")
+async def update_mcp_connection_policy(
+    connection_id: str, body: McpPolicyUpdateRequest, admin: SignedInAdmin, db: DatabaseSession
+):
+    scope = resolve_account_scope(admin)
+    conn = (
+        await db.execute(
+            select(McpConnection).where(
+                McpConnection.id == connection_id,
+                McpConnection.tenantId == scope.tenant_id,
+                McpConnection.ownerId == scope.owner_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if conn is None:
+        raise HTTPException(404, "MCP connection not found.")
+    if body.status == "revoked":
+        _, gen = await revoke_mcp_connection(db, scope=scope, connection_id=conn.id)
+        await db.commit()
+        return {"id": conn.id, "status": "revoked", "activeGeneration": gen}
+    grant = dict(conn.grantJson or {})
+    if body.trustedRiskMap is not None:
+        grant["trustedRiskMap"] = {
+            str(k): str(v)
+            for k, v in body.trustedRiskMap.items()
+            if v in {"read", "local_write", "external_write", "high_impact", "unclassified"}
+        }
+    if body.allowedCapabilities is not None:
+        grant["allowedCapabilities"] = [str(c) for c in body.allowedCapabilities[:50]]
+    conn.grantJson = grant
+    if body.status is not None and conn.status != "revoked":
+        conn.status = body.status
+    # Bump generation so cached manifests/approvals bound to prior policy invalidate immediately.
+    conn.activeGeneration = int(conn.activeGeneration) + 1
+    await db.commit()
+    return {
+        "id": conn.id,
+        "status": conn.status,
+        "activeGeneration": conn.activeGeneration,
+        "grant": conn.grantJson,
     }
 
 

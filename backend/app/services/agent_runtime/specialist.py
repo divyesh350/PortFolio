@@ -168,3 +168,168 @@ async def research(task, db, redis, search, generate, *, check_cancel=None):
         max_steps=5,
         max_tool_calls=2,
     )
+
+
+async def run_dynamic_specialist(
+    task,
+    db,
+    redis,
+    search,
+    generate,
+    *,
+    check_cancel=None,
+    on_checkpoint=None,
+    registry=None,
+    receipts=None,
+):
+    """Execute ANY specialist role via the reusable ReAct subgraph with checkpoint resume (8D)."""
+    from app.services.agent_runtime.catalog.live_handlers import build_live_registry
+    from app.services.agent_runtime.context_manager import default_grant_for_role
+    from app.services.agent_runtime.policy import PolicyContext
+    from app.services.agent_runtime.react_subgraph import run_react_subgraph
+    from app.services.agent_runtime.run_service import RuntimeResult
+    from app.services.agent_runtime.verifier import SpecialistResult, verify_specialist_result
+
+    spec = TaskSpec.model_validate(task.objectiveJson)
+    policy = WritePolicy.model_validate(task.policyJson or {})
+    if not side_effect_allowed(policy, "background"):
+        raise ValueError("Background execution disabled by task policy")
+
+    prior_ckpt = (
+        dict(task.lastCheckpointJson)
+        if isinstance(getattr(task, "lastCheckpointJson", None), dict)
+        else {}
+    )
+    prior_ev = dict(prior_ckpt.get("evidenceById") or {})
+    prior_results = list(prior_ckpt.get("results") or [])
+    prior_steps = list(prior_ckpt.get("completedStepIds") or [])
+
+    role_map = {
+        "research": "research",
+        "career": "career",
+        "business": "business",
+        "developer": "developer",
+        "life": "life_os",
+        "learning": "knowledge",
+        "general": "general",
+    }
+    ctx_role = role_map.get(spec.agent_role, "general")
+    grant = default_grant_for_role(ctx_role, purpose=spec.title[:80])  # type: ignore[arg-type]
+    policy_ctx = PolicyContext(
+        tenant_id=task.tenantId,
+        owner_id=task.ownerId,
+        effective_policy=policy,
+    )
+    active_registry = registry or build_live_registry(
+        search_fn=lambda _db, q, free_only=True: search(db, q, free_only=free_only)
+    )
+    active_receipts = receipts or InMemoryReceiptStore()
+
+    async def _decide(state):
+        if check_cancel is not None:
+            await check_cancel()
+        ev_refs = list((state.get("evidence_by_id") or {}).values())
+        if not state.get("results") and spec.agent_role == "research" and not ev_refs:
+            return {
+                "outcome": "tool",
+                "pending_calls": [
+                    {
+                        "call_id": f"{task.id}:init",
+                        "name": "web_search",
+                        "arguments": {"query": spec.objective[:240]},
+                    }
+                ],
+            }
+        snippets = "\n".join(
+            f"[{i}] {e.get('source_title')} — {e.get('excerpt')}" for i, e in enumerate(ev_refs, 1)
+        )
+        answer = await generate(
+            db,
+            redis,
+            system_prompt=load_prompt("specialist_v2"),
+            user_prompt=(
+                f"Role: {spec.agent_role}\nObjective: {spec.objective}\n"
+                f"Deliverable: {spec.deliverable}\n"
+                + wrap_untrusted_data("evidence", snippets or "No evidence yet.")
+            ),
+            free_only=True,
+            task_type="chat",
+        )
+        text = str((answer or {}).get("text") or "").strip()
+        if not text:
+            return {"outcome": "failed", "error_code": "MODEL_UNAVAILABLE", "final_text": ""}
+        return {"outcome": "final", "final_text": text}
+
+    async def _ckpt_hook(state):
+        if on_checkpoint is None:
+            return
+        await on_checkpoint(
+            {
+                "completedStepIds": [*prior_steps, f"step-{state.get('step_count', 0)}"],
+                "evidenceRefs": sorted((state.get("evidence_by_id") or {}).keys()),
+                "evidenceById": dict(state.get("evidence_by_id") or {}),
+                "results": list(state.get("results") or []),
+                "lastVerifiedProgress": f"{len(state.get('evidence_by_id') or {})} evidence ref(s) collected",
+            }
+        )
+
+    sub = await run_react_subgraph(
+        run_id=task.parentRunId or task.id,
+        task_id=task.id,
+        conversation_id=task.conversationId or task.id,
+        tenant_id=task.tenantId,
+        owner_id=task.ownerId,
+        objective=spec.objective,
+        instructions=load_prompt("specialist_v2"),
+        constraints=spec.constraints,
+        success_criteria=[spec.deliverable],
+        registry=active_registry,
+        receipts=active_receipts,
+        policy_ctx=policy_ctx,
+        grant=grant,
+        decide_fn=_decide,
+        initial_evidence=prior_ev,
+        initial_results=prior_results,
+        check_cancel=check_cancel,
+        db=db,
+        redis=redis,
+        on_checkpoint=_ckpt_hook,
+        max_steps=6,
+        max_tool_calls=6,
+    )
+    ev_models = {k: EvidenceRef.model_validate(v) for k, v in (sub.evidence_by_id or {}).items()}
+    verdict = await verify_specialist_result(
+        SpecialistResult(
+            task_id=task.id,
+            status=(
+                "complete"
+                if sub.status == "complete"
+                else "partial"
+                if sub.status == "partial"
+                else "failed"
+            ),
+            summary=sub.reply,
+            evidence_ids=sorted(ev_models.keys()),
+        ),
+        evidence_by_id=ev_models,
+        executed_providers=set(sub.executed_providers),
+        policy=policy,
+        require_evidence=(spec.agent_role == "research"),
+    )
+    from app.services.agent_runtime.contracts import RunState
+
+    final_state = (
+        RunState.SUCCEEDED
+        if verdict.verified
+        else RunState.PARTIAL
+        if sub.evidence_by_id
+        else RunState.FAILED
+    )
+    return RuntimeResult(
+        run_id=task.id,
+        state=final_state,
+        reply=sub.reply,
+        warnings=[*sub.warnings, *verdict.issues],
+        evidence_ids=verdict.valid_evidence_ids,
+        error_code=sub.error_code or (None if verdict.verified else "UNVERIFIED_RESULT"),
+    )

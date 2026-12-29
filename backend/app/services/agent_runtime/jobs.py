@@ -16,7 +16,7 @@ from app.db.models.workflow import DurableTaskRun as Task
 from app.db.models.workflow import JarvisOutboxEvent as Event
 from app.db.session import apply_rls_scope
 from app.services.agent_runtime.contracts import RunState, RuntimeEventType
-from app.services.agent_runtime.specialist import research
+from app.services.agent_runtime.specialist import research, run_dynamic_specialist
 from app.services.agent_runtime.task_service import (
     claim_task,
     compute_retry_delay_seconds,
@@ -30,7 +30,15 @@ from app.services.research_tools import web_search
 
 logger = logging.getLogger(__name__)
 MAX_OUTBOX_ATTEMPTS = 10
-TASK_HANDLERS = {"specialist.research": research}
+TASK_HANDLERS = {
+    "specialist.research": research,
+    "specialist.career": run_dynamic_specialist,
+    "specialist.business": run_dynamic_specialist,
+    "specialist.developer": run_dynamic_specialist,
+    "specialist.life": run_dynamic_specialist,
+    "specialist.learning": run_dynamic_specialist,
+    "specialist.general": run_dynamic_specialist,
+}
 
 
 async def bind(db, scope):
@@ -185,10 +193,52 @@ async def execute(maker, redis, scope, task_id):
             await ldb.commit()
             return res
 
-    handler = TASK_HANDLERS.get(task_snapshot.kind, research)
-    work = asyncio.create_task(
-        handler(task_snapshot, None, redis, _short_search, _short_llm, check_cancel=_check_cancel)
-    )
+    async def _persist_checkpoint(ckpt: dict) -> None:
+        async with maker() as cdb:
+            await bind(cdb, scope)
+            crow = await cdb.scalar(
+                select(Task)
+                .where(
+                    Task.id == task_id,
+                    Task.tenantId == scope.tenant_id,
+                    Task.ownerId == scope.owner_id,
+                    Task.status == "running",
+                    Task.leaseOwner == token,
+                    Task.fenceToken == claimed_fence,
+                )
+                .with_for_update()
+            )
+            if crow is None:
+                return
+            merged = (
+                dict(crow.lastCheckpointJson) if isinstance(crow.lastCheckpointJson, dict) else {}
+            )
+            merged.update(ckpt)
+            crow.lastCheckpointJson = merged
+            crow.checkpointVersion = int(getattr(crow, "checkpointVersion", 0) or 0) + 1
+            crow.updatedAt = datetime.now(UTC)
+            await record(cdb, scope, crow, RuntimeEventType.TASK_UPDATED, redis_client=redis)
+            await cdb.commit()
+
+    handler = TASK_HANDLERS.get(task_snapshot.kind, run_dynamic_specialist)
+    if handler is run_dynamic_specialist:
+        work = asyncio.create_task(
+            handler(
+                task_snapshot,
+                None,
+                redis,
+                _short_search,
+                _short_llm,
+                check_cancel=_check_cancel,
+                on_checkpoint=_persist_checkpoint,
+            )
+        )
+    else:
+        work = asyncio.create_task(
+            handler(
+                task_snapshot, None, redis, _short_search, _short_llm, check_cancel=_check_cancel
+            )
+        )
     reply = None
     error = None
     retryable_failure = False

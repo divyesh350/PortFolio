@@ -20,7 +20,9 @@ const TABS = [
   { key: "all", label: "All" },
   { key: "running", label: "Active" },
   { key: "queued", label: "Queued" },
+  { key: "paused", label: "Paused" },
   { key: "waiting_input", label: "Waiting" },
+  { key: "partial", label: "Partial" },
   { key: "succeeded", label: "Completed" },
   { key: "failed", label: "Failed" },
   { key: "cancelled", label: "Cancelled" },
@@ -69,6 +71,55 @@ export function TasksWorkspace() {
         { method: "POST" },
       );
       if (!res.ok) throw new Error(`Retry failed (HTTP ${res.status})`);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["jarvis", "tasks"] });
+    },
+    onError: (err: Error) => setActionError(err.message),
+  });
+
+  const pauseMutation = useMutation({
+    mutationFn: async (taskId: string) => {
+      const res = await fetch(
+        `/api/jarvis/tasks/${encodeURIComponent(taskId)}/pause`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Pause failed (HTTP ${res.status})`);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["jarvis", "tasks"] });
+    },
+    onError: (err: Error) => setActionError(err.message),
+  });
+
+  const resumeMutation = useMutation({
+    mutationFn: async (task: TaskSummary) => {
+      const qs =
+        typeof task.checkpointVersion === "number"
+          ? `?expectedCheckpointVersion=${encodeURIComponent(String(task.checkpointVersion))}`
+          : "";
+      const res = await fetch(
+        `/api/jarvis/tasks/${encodeURIComponent(task.id)}/resume${qs}`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Resume failed (HTTP ${res.status})`);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      void queryClient.invalidateQueries({ queryKey: ["jarvis", "tasks"] });
+    },
+    onError: (err: Error) => setActionError(err.message),
+  });
+
+  const rerunMutation = useMutation({
+    mutationFn: async (taskId: string) => {
+      const res = await fetch(
+        `/api/jarvis/tasks/${encodeURIComponent(taskId)}/rerun`,
+        { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`Rerun failed (HTTP ${res.status})`);
     },
     onSuccess: () => {
       setActionError(null);
@@ -169,12 +220,29 @@ export function TasksWorkspace() {
             const cancellable =
               task.state === "queued" ||
               task.state === "running" ||
-              task.state === "waiting_input";
+              task.state === "paused" ||
+              task.state === "waiting_retry" ||
+              task.state === "waiting_input" ||
+              task.state === "waiting_approval";
+            const pausable =
+              task.state === "queued" || task.state === "running";
+            const resumable =
+              (task.state === "paused" ||
+                task.state === "waiting_retry" ||
+                task.state === "partial") &&
+              task.phase !== "reconcile_required";
+            const rerunnable =
+              task.state === "succeeded" ||
+              task.state === "partial" ||
+              task.state === "failed" ||
+              task.state === "cancelled";
             const retryable =
               query.data?.runtime === "v2" &&
               task.kind.startsWith("specialist.") &&
               (task.state === "failed" || task.state === "cancelled") &&
               task.attempt < task.maxAttempts;
+            const completedCount = task.completedSteps?.length ?? 0;
+            const remainingCount = task.remainingSteps?.length ?? 0;
             return (
               <li
                 key={task.id}
@@ -194,6 +262,21 @@ export function TasksWorkspace() {
                     <span className="font-mono text-xs text-cd-faint">
                       attempt {task.attempt}/{task.maxAttempts}
                     </span>
+                    {typeof task.checkpointVersion === "number" && (
+                      <span className="font-mono text-xs text-cd-faint">
+                        ckpt v{task.checkpointVersion}
+                      </span>
+                    )}
+                    {task.partialAvailable && (
+                      <span className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted">
+                        Partial results saved
+                      </span>
+                    )}
+                    {task.state === "waiting_approval" && (
+                      <span className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-text">
+                        Approval required
+                      </span>
+                    )}
                     {task.heartbeatAt && task.state === "running" && (
                       <span className="font-mono text-xs text-cd-faint">
                         heartbeat{" "}
@@ -208,6 +291,34 @@ export function TasksWorkspace() {
                   <p className="truncate text-base font-medium text-cd-text">
                     {task.title}
                   </p>
+                  {(completedCount > 0 ||
+                    remainingCount > 0 ||
+                    (task.evidenceCount ?? 0) > 0 ||
+                    task.nextRetryAt) && (
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-cd-muted">
+                      {completedCount > 0 && (
+                        <span>Done: {task.completedSteps?.join(", ")}</span>
+                      )}
+                      {remainingCount > 0 && (
+                        <span>
+                          Remaining: {task.remainingSteps?.join(", ")}
+                        </span>
+                      )}
+                      {(task.evidenceCount ?? 0) > 0 && (
+                        <span>Evidence: {task.evidenceCount}</span>
+                      )}
+                      {task.nextRetryAt && (
+                        <span>
+                          Next retry:{" "}
+                          {new Date(task.nextRetryAt).toLocaleTimeString(
+                            "en-IN",
+                            { timeZone: "Asia/Kolkata" },
+                          )}{" "}
+                          IST
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {task.resultText && (
                     <details className="mt-2 text-sm">
                       <summary className="cursor-pointer">
@@ -222,7 +333,30 @@ export function TasksWorkspace() {
                     <p className="text-xs text-cd-bad">{task.errorSummary}</p>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {pausable && (
+                    <button
+                      type="button"
+                      aria-label={`Pause ${task.title}`}
+                      disabled={pauseMutation.isPending}
+                      onClick={() => pauseMutation.mutate(task.id)}
+                      className="min-h-11 rounded-sm border border-cd-line bg-cd-surface-2 px-4 text-xs font-medium text-cd-text hover:bg-cd-surface-3 disabled:opacity-50"
+                    >
+                      Pause
+                    </button>
+                  )}
+                  {resumable && (
+                    <button
+                      type="button"
+                      title="Continue unfinished steps from the last valid checkpoint"
+                      aria-label={`Resume ${task.title}`}
+                      disabled={resumeMutation.isPending}
+                      onClick={() => resumeMutation.mutate(task)}
+                      className="min-h-11 rounded-sm border border-cd-line bg-cd-btn-bg px-4 text-xs font-medium text-cd-btn-ink hover:bg-cd-btn-bg-hover disabled:opacity-50"
+                    >
+                      Resume
+                    </button>
+                  )}
                   {cancellable && (
                     <button
                       type="button"
@@ -240,9 +374,21 @@ export function TasksWorkspace() {
                       aria-label={`Retry ${task.title}`}
                       disabled={retryMutation.isPending}
                       onClick={() => retryMutation.mutate(task.id)}
-                      className="min-h-11 rounded-sm border border-cd-line bg-cd-btn-bg px-4 text-xs font-medium text-cd-btn-ink hover:bg-cd-btn-bg-hover disabled:opacity-50"
+                      className="min-h-11 rounded-sm border border-cd-line bg-cd-surface-2 px-4 text-xs font-medium text-cd-text hover:bg-cd-surface-3 disabled:opacity-50"
                     >
                       Retry
+                    </button>
+                  )}
+                  {rerunnable && (
+                    <button
+                      type="button"
+                      title="Create a brand-new run linked to this task"
+                      aria-label={`Rerun ${task.title}`}
+                      disabled={rerunMutation.isPending}
+                      onClick={() => rerunMutation.mutate(task.id)}
+                      className="min-h-11 rounded-sm border border-cd-line bg-cd-surface-2 px-4 text-xs font-medium text-cd-text hover:bg-cd-surface-3 disabled:opacity-50"
+                    >
+                      Rerun
                     </button>
                   )}
                 </div>

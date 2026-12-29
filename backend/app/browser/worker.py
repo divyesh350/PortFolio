@@ -260,12 +260,72 @@ async def run_specialist_graph_job(
         return {"status": status, "taskId": task_id}
 
 
+async def compact_conversation_job(
+    ctx: dict[str, Any],
+    session_id: str,
+    tenant_id: str,
+    owner_id: str,
+    input_budget_tokens: int,
+) -> dict[str, Any]:
+    """Run versioned, source-linked `ConversationSummary` compaction asynchronously."""
+    from app.core.utils import AccountScope
+    from app.services.agent_runtime.compactor import (
+        KEEP_RECENT_TURNS,
+        build_summary_from_messages,
+        save_conversation_summary,
+        should_compact,
+    )
+    from app.services.llm_router import call_llm
+
+    scope = AccountScope(tenant_id=tenant_id, owner_id=owner_id)
+    with account_context(tenant_id, owner_id):
+        maker = get_db_manager().get_active_session_maker()
+        async with maker() as db:
+            await apply_rls_scope(db, tenant_id=tenant_id, owner_id=owner_id)
+            rows = (
+                (
+                    await db.execute(
+                        select(JarvisMessage)
+                        .where(
+                            JarvisMessage.tenantId == tenant_id,
+                            JarvisMessage.ownerId == owner_id,
+                            JarvisMessage.sessionId == session_id,
+                        )
+                        .order_by(JarvisMessage.createdAt.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            payload = [{"id": r.id, "role": r.role, "content": r.content} for r in rows]
+            if not should_compact(payload, input_budget_tokens=input_budget_tokens):
+                return {"status": "skipped", "sessionId": session_id}
+            older = payload[:-KEEP_RECENT_TURNS]
+            if not older:
+                return {"status": "skipped", "sessionId": session_id}
+
+            async def _gen(**kwargs: Any) -> dict[str, Any]:
+                return await call_llm(db, ctx.get("redis"), **kwargs)
+
+            draft = await build_summary_from_messages(messages=older, start_seq=1, generate=_gen)
+            saved = await save_conversation_summary(
+                db, scope=scope, session_id=session_id, draft=draft, temporary=False
+            )
+            await db.commit()
+            return {
+                "status": "compacted" if saved else "skipped",
+                "sessionId": session_id,
+                "version": saved.version if saved else 0,
+            }
+
+
 class WorkerSettings:
     functions: ClassVar[list[Any]] = [
         qa_form_job,
         run_specialist,
         run_specialist_graph_job,
         run_swarm,
+        compact_conversation_job,
         execute_browser_session_job,
         suggest_skill_from_turn_job,
         distill_turn_memory_job,

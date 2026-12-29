@@ -1,0 +1,48 @@
+# Isolated PostgreSQL + pgvector + Redis test environment for Phase 8 migration & RLS rehearsal.
+# Uses a completely separate Compose project name, credentials, network, and persistent volume.
+# Run via: bash scripts/verify-migrations-isolated.sh
+
+name: jarvis-phase8-test
+
+services:
+  test-postgres:
+    image: pgvector/pgvector:0.8.7-pg17
+    environment:
+      POSTGRES_USER: jarvis_test_admin
+      POSTGRES_PASSWORD: jarvis_test_local_only_pw
+      POSTGRES_DB: jarvis_phase8_rehearsal
+    volumes:
+      - jarvis_phase8_pg_data:/var/lib/postgresql/data
+    networks:
+      - jarvis-phase8-net
+    ports:
+      - "127.0.0.1:5439:5432"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U jarvis_test_admin -d jarvis_phase8_rehearsal",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  test-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - jarvis-phase8-net
+    ports:
+      - "127.0.0.1:6389:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  jarvis_phase8_pg_data:
+
+networks:
+  jarvis-phase8-net:
+    driver: bridge

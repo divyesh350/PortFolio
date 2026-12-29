@@ -25,14 +25,28 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from app.services.agent_runtime.broker import ToolRegistry
+from app.services.agent_runtime.broker import ReceiptStore, ToolRegistry
 from app.services.agent_runtime.catalog.discovery import DiscoveryResult, discover_tools
+from app.services.agent_runtime.compactor import (
+    bounded_sync_fallback_messages,
+    enqueue_compaction_if_needed,
+    load_active_summary,
+)
+from app.services.agent_runtime.context_manager import (
+    assemble_role_context,
+    default_grant_for_role,
+)
 from app.services.agent_runtime.contracts import WritePolicy
 from app.services.agent_runtime.interpretation import (
     InterpretationRecord,
     maybe_repair_degraded_input,
 )
 from app.services.agent_runtime.policy import PolicyContext, resolve_effective_policy
+from app.services.agent_runtime.react_subgraph import (
+    ReactState,
+    ReactSubgraphResult,
+    run_react_subgraph,
+)
 
 
 @dataclass(slots=True)
@@ -97,3 +111,98 @@ async def prepare_lead_turn(
         discovery=disc,
         selected_strategy=strategy,
     )
+
+
+async def run_lead_turn_v2(
+    *,
+    run_id: str,
+    conversation_id: str,
+    tenant_id: str,
+    owner_id: str,
+    raw_text: str,
+    registry: ToolRegistry,
+    receipts: ReceiptStore,
+    decide_fn: Any,
+    messages: list[dict[str, Any]] | None = None,
+    channel: Literal["chat", "voice", "today"] = "chat",
+    temporary: bool = False,
+    free_only: bool = True,
+    model_window: int = 32_768,
+    connected_connectors: frozenset[str] | None = None,
+    check_cancel: Any | None = None,
+    db: Any = None,
+    redis: Any = None,
+    checkpointer: Any | None = None,
+) -> tuple[PreparedLeadTurn, ReactSubgraphResult]:
+    """Execute one live V2 lead turn through ContextManager, async compaction, and ReAct subgraph."""
+    from app.core.utils import AccountScope
+
+    prepared = await prepare_lead_turn(
+        tenant_id=tenant_id,
+        owner_id=owner_id,
+        raw_text=raw_text,
+        registry=registry,
+        channel=channel,
+        temporary=temporary,
+        free_only=free_only,
+        connected_connectors=connected_connectors,
+    )
+    scope = AccountScope(tenant_id=tenant_id, owner_id=owner_id)
+    summary = (
+        await load_active_summary(db, scope=scope, session_id=conversation_id)
+        if db is not None and not temporary
+        else None
+    )
+    hist = list(messages or [])
+    extra_constraints: list[str] = list(prepared.interpretation.prohibitions)
+    grant = default_grant_for_role("react_step", purpose="lead_turn")
+    packet = assemble_role_context(
+        grant=grant,
+        instructions="Lead V2",
+        objective=prepared.interpretation.original_text,
+        policy=prepared.policy_ctx.effective_policy,
+        constraints=extra_constraints,
+        summary=summary,
+        history=hist,
+        model_window=model_window,
+    )
+    budget = packet.manifest.input_budget if packet.manifest else 3_000
+    if hist and not temporary:
+        await enqueue_compaction_if_needed(
+            redis,
+            scope=scope,
+            session_id=conversation_id,
+            messages=hist,
+            input_budget_tokens=budget,
+            temporary=temporary,
+            latest_message_id=str(hist[-1].get("id") or ""),
+        )
+        if packet.manifest and packet.manifest.over_budget:
+            _, preserved = bounded_sync_fallback_messages(hist, input_budget_tokens=budget)
+            extra_constraints = list(dict.fromkeys([*extra_constraints, *preserved]))
+
+    async def _wrapped_decide(state: ReactState) -> dict[str, Any]:
+        return await decide_fn(state)
+
+    result = await run_react_subgraph(
+        run_id=run_id,
+        conversation_id=conversation_id,
+        tenant_id=tenant_id,
+        owner_id=owner_id,
+        objective=prepared.interpretation.original_text,
+        instructions="Lead V2",
+        constraints=extra_constraints,
+        registry=registry,
+        receipts=receipts,
+        policy_ctx=prepared.policy_ctx,
+        grant=grant,
+        decide_fn=_wrapped_decide,
+        connected_connectors=connected_connectors,
+        free_only=free_only,
+        check_cancel=check_cancel,
+        db=db,
+        redis=redis,
+        checkpointer=checkpointer,
+        model_window=model_window,
+    )
+    return prepared, result

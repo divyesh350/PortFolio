@@ -337,3 +337,69 @@ async def fetch_source_messages(
         }
         for r in rows
     ]
+
+
+async def enqueue_compaction_if_needed(
+    redis_client: Any,
+    *,
+    scope: AccountScope,
+    session_id: str,
+    messages: Sequence[dict[str, Any]],
+    input_budget_tokens: int,
+    temporary: bool = False,
+    latest_message_id: str = "",
+) -> bool:
+    """Enqueue ONE deduplicated background compaction job when token pressure hits threshold.
+
+    Never blocks foreground chat; uses a scoped Redis SET NX TTL key (or ARQ `_job_id`)
+    to prevent duplicate compaction jobs for the same conversation window.
+    """
+    if temporary or not should_compact(messages, input_budget_tokens=input_budget_tokens):
+        return False
+    dedupe_key = f"jarvis:compact:{scope.tenant_id}:{scope.owner_id}:{session_id}"
+    if redis_client is not None:
+        try:
+            acquired = await redis_client.set(dedupe_key, latest_message_id or "1", nx=True, ex=120)
+            if not acquired:
+                return False
+        except Exception:
+            return False
+    from app.core.utils import enqueue_arq_job
+
+    return bool(
+        await enqueue_arq_job(
+            "compact_conversation_job",
+            session_id,
+            scope.tenant_id,
+            scope.owner_id,
+            input_budget_tokens,
+        )
+    )
+
+
+def bounded_sync_fallback_messages(
+    messages: Sequence[dict[str, Any]],
+    *,
+    input_budget_tokens: int,
+    keep_recent: int = KEEP_RECENT_TURNS,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Safe non-blocking reduction when window nears hard limit before async compaction finishes.
+
+    Always preserves recent turns AND extracts every user-stated negation/constraint so
+    essential objectives and restrictions are NEVER silently dropped.
+    """
+    if not messages:
+        return [], []
+    recent = list(messages[-max(2, keep_recent) :])
+    older = list(messages[: max(0, len(messages) - len(recent))])
+    preserved_negations = extract_mandatory_negations(older)
+    kept_rev: list[dict[str, Any]] = []
+    used = sum(estimate_tokens(c) + 4 for c in preserved_negations)
+    for item in reversed(recent):
+        cost = estimate_tokens(str(item.get("content") or "")) + 6
+        if kept_rev and used + cost > input_budget_tokens:
+            break
+        kept_rev.append(item)
+        used += cost
+    kept_rev.reverse()
+    return kept_rev, preserved_negations

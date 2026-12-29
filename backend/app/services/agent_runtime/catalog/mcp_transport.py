@@ -27,6 +27,7 @@ import hashlib
 import ipaddress
 import json
 import re
+import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -217,3 +218,110 @@ def normalize_mcp_tools(
             )
         )
     return normalized
+
+
+async def verify_dns_not_private(url: str, *, allow_localhost: bool | None = None) -> str:
+    """Resolve hostname via DNS and reject private/loopback/metadata A/AAAA targets."""
+    safe = validate_mcp_endpoint_url(url, allow_localhost=allow_localhost)
+    allow_local = mcp_allow_localhost() if allow_localhost is None else allow_localhost
+    host = (urlsplit(safe).hostname or "").strip().lower()
+    if allow_local and host in {"localhost", "127.0.0.1", "::1"}:
+        return safe
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise McpValidationError(f"Unable to resolve MCP host: {host}") from exc
+    for info in infos:
+        raw_ip = info[4][0]
+        ip = ipaddress.ip_address(raw_ip)
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise McpValidationError(
+                f"MCP host '{host}' resolved to prohibited IP range ({raw_ip})."
+            )
+    return safe
+
+
+async def list_mcp_tools_http(
+    endpoint_url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout_s: float = 15.0,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> list[dict[str, Any]]:
+    """Paginate tools/list over Streamable HTTP using the installed `mcp` SDK."""
+    import httpx
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    safe_url = await verify_dns_not_private(endpoint_url)
+    async with (
+        httpx.AsyncClient(headers=headers or {}, follow_redirects=False, timeout=timeout_s) as http,
+        streamable_http_client(safe_url, http_client=http) as (rx, tx),
+        ClientSession(rx, tx) as mcp,
+    ):
+        await mcp.initialize()
+
+        async def _page(cursor: str | None) -> dict[str, Any]:
+            res = await mcp.list_tools(cursor=cursor) if cursor else await mcp.list_tools()
+            tools_out = [
+                {
+                    "name": t.name,
+                    "description": getattr(t, "description", "") or "",
+                    "inputSchema": getattr(t, "inputSchema", None) or {"type": "object"},
+                }
+                for t in (getattr(res, "tools", None) or [])
+            ]
+            return {"tools": tools_out, "nextCursor": getattr(res, "nextCursor", None)}
+
+        return await fetch_all_mcp_tools(_page, max_pages=max_pages, max_bytes=max_bytes)
+
+
+async def call_remote_mcp_http(
+    endpoint_url: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+    timeout_s: float = 25.0,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+) -> dict[str, Any]:
+    """Invoke a single validated remote MCP tool over Streamable HTTP (no redirects)."""
+    import httpx
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    safe_url = await verify_dns_not_private(endpoint_url)
+    async with (
+        httpx.AsyncClient(headers=headers or {}, follow_redirects=False, timeout=timeout_s) as http,
+        streamable_http_client(safe_url, http_client=http) as (rx, tx),
+        ClientSession(rx, tx) as mcp,
+    ):
+        await mcp.initialize()
+        response = await mcp.call_tool(tool_name, arguments=arguments)
+        if getattr(response, "is_error", False) or getattr(response, "isError", False):
+            raise McpValidationError(f"Remote MCP tool '{tool_name}' reported an error.")
+        data = getattr(response, "structured_content", None) or getattr(
+            response, "structuredContent", None
+        )
+        if data is None:
+            blocks = getattr(response, "content", None) or []
+            first_text = next(
+                (b.text for b in blocks if isinstance(getattr(b, "text", None), str)), None
+            )
+            if first_text is None:
+                return {"content": []}
+            if len(first_text.encode("utf-8")) > max_bytes:
+                raise McpValidationError("Remote MCP response exceeded byte limit.")
+            try:
+                data = json.loads(first_text)
+            except json.JSONDecodeError:
+                data = {"text": first_text}
+        return data if isinstance(data, dict) else {"result": data}
