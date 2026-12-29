@@ -1,14 +1,30 @@
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Bell, RefreshCw } from "lucide-react";
+import { Bell, Palette, RefreshCw } from "lucide-react";
+import { SpatialThemeSwitcher } from "@/components/jarvis/spatial/primitives/theme-switcher";
+import { useIsSpatial } from "@/components/jarvis/spatial/use-is-spatial";
 import type { SettingsWorkspace } from "./use-settings-workspace";
 export default function PreferencesPanel({
   setNotice,
   formData,
   setFormData,
 }: SettingsWorkspace) {
+  const isSpatial = useIsSpatial();
   return (
     <>
+      {isSpatial ? (
+        <section className="jv-d2 mb-4 rounded-2xl p-5">
+          <h2 className="mb-1 flex items-center gap-2 font-mono text-3xs tracking-label text-jv-muted uppercase">
+            <Palette className="size-3.5" aria-hidden="true" />
+            Appearance &amp; Material Depth
+          </h2>
+          <p className="mb-4 text-xs text-jv-muted">
+            Choose Light, Dark, or follow your system preference. Opaque mode
+            replaces translucent blur with solid elevated surfaces.
+          </p>
+          <SpatialThemeSwitcher />
+        </section>
+      ) : null}
       <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>

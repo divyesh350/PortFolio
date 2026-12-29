@@ -3,6 +3,7 @@
 /* Import modular design token files */
 @import "../styles/tokens/portfolio.css";
 @import "../styles/tokens/admin.css";
+@import "../styles/tokens/jarvis-spatial.css";
 @import "../styles/tokens/shared.css";
 
 @theme inline {
@@ -48,6 +49,30 @@
   --color-cd-ok: var(--cd-ok);
   --color-cd-warn: var(--cd-warn);
   --color-cd-bad: var(--cd-bad);
+
+  /* JARVIS Spatial Design System Colors (scoped under .jarvis-spatial) */
+  --color-jv-bg: var(--jv-bg);
+  --color-jv-well: var(--jv-well);
+  --color-jv-surface: var(--jv-surface);
+  --color-jv-surface-hover: var(--jv-surface-hover);
+  --color-jv-glass: var(--jv-glass);
+  --color-jv-sheet: var(--jv-sheet);
+  --color-jv-ink: var(--jv-ink);
+  --color-jv-ink-soft: var(--jv-ink-soft);
+  --color-jv-muted: var(--jv-muted);
+  --color-jv-faint: var(--jv-faint);
+  --color-jv-line: var(--jv-line);
+  --color-jv-line-strong: var(--jv-line-strong);
+  --color-jv-accent: var(--jv-accent);
+  --color-jv-accent-hover: var(--jv-accent-hover);
+  --color-jv-accent-ink: var(--jv-accent-ink);
+  --color-jv-accent-soft: var(--jv-accent-soft);
+  --color-jv-review: var(--jv-review);
+  --color-jv-review-soft: var(--jv-review-soft);
+  --color-jv-ok: var(--jv-ok);
+  --color-jv-ok-soft: var(--jv-ok-soft);
+  --color-jv-bad: var(--jv-bad);
+  --color-jv-bad-soft: var(--jv-bad-soft);
 
   /* Typography */
   --font-display: var(--font-display);

@@ -1,0 +1,292 @@
+/**
+ * JARVIS Spatial UI/UX Design System Tokens (.jarvis-spatial)
+ *
+ * Scoped exclusively under `.jarvis-spatial` so `/admin` (.admin-command-deck)
+ * and the public portfolio remain completely untouched.
+ *
+ * Depth hierarchy (single top-left light source):
+ *   D0 — Matte backdrop, reading plane, subtle radial glow behind Core only
+ *   D1 — Inset fill, subtle inner top shade, 1px boundary (inputs, tracks, code)
+ *   D2 — Satin elevated plane, 1px upper rim highlight, soft contact shadow
+ *   D3 — Floating chrome with 16px blur (opaque fallback when reduced/toggled)
+ *   D4 — Focused opaque sheet with dimmed stable backdrop
+ */
+
+.jarvis-spatial,
+.jarvis-spatial[data-theme="light"] {
+  color-scheme: light;
+
+  /* D0–D4 Surface & Material Layers */
+  --jv-bg: #eff3f6;
+  --jv-well: #e4eaef;
+  --jv-surface: #ffffff;
+  --jv-surface-hover: #f7f9fb;
+  --jv-glass: rgba(255, 255, 255, 0.8);
+  --jv-sheet: #ffffff;
+  --jv-scrim: rgba(13, 20, 27, 0.36);
+
+  /* Ink & Hierarchy (WCAG 2.2 AA verified >= 4.5:1) */
+  --jv-ink: #14202b;
+  --jv-ink-soft: #2b3a48;
+  --jv-muted: #47586a;
+  --jv-faint: #64748b;
+
+  /* Hairlines & Directional Lighting (top-left light source) */
+  --jv-line: rgba(20, 32, 43, 0.1);
+  --jv-line-strong: rgba(20, 32, 43, 0.2);
+  --jv-rim-top: rgba(255, 255, 255, 0.85);
+  --jv-rim-bottom: rgba(20, 32, 43, 0.08);
+  --jv-inset-shadow: inset 0 1px 2px rgba(20, 32, 43, 0.07);
+  --jv-shadow-d2:
+    0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 3px 12px rgba(0, 0, 0, 0.08);
+  --jv-shadow-d3:
+    0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 8px 28px rgba(0, 0, 0, 0.14);
+  --jv-shadow-d4: 0 18px 48px rgba(0, 0, 0, 0.22);
+
+  /* Core Brand Accent (Teal) */
+  --jv-accent: #005e63;
+  --jv-accent-hover: #004c50;
+  --jv-accent-ink: #ffffff;
+  --jv-accent-soft: rgba(0, 94, 99, 0.1);
+  --jv-accent-line: rgba(0, 94, 99, 0.28);
+
+  /* Narrow Review / Approval Accent (Semantic Amber — paired with icon + text) */
+  --jv-review: #9a5800;
+  --jv-review-soft: #fef3e0;
+  --jv-review-line: rgba(154, 88, 0, 0.34);
+
+  /* Semantic Status Colors (never used without icon + text) */
+  --jv-ok: #156e3e;
+  --jv-ok-soft: rgba(21, 110, 62, 0.1);
+  --jv-ok-line: rgba(21, 110, 62, 0.28);
+
+  --jv-bad: #b3261e;
+  --jv-bad-soft: rgba(179, 38, 30, 0.09);
+  --jv-bad-line: rgba(179, 38, 30, 0.28);
+
+  /* Radii & Spacing */
+  --jv-radius-field: 0.625rem; /* 10px */
+  --jv-radius-card: 1rem; /* 16px */
+  --jv-radius-sheet: 1.5rem; /* 24px */
+  --jv-radius-pill: 9999px;
+
+  /* Motion (Emil Kowalski productivity curve + Jakub polish) */
+  --jv-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --jv-dur-press: 90ms;
+  --jv-dur-hover: 150ms;
+  --jv-dur-sheet: 210ms;
+
+  /* Typography (Gujarati-capable system sans + Geist Mono) */
+  --jv-font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    "Noto Sans Gujarati", "Shruti", var(--font-geist-sans), sans-serif;
+  --jv-font-mono:
+    var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radial Core ambient light (subtle, non-moving) */
+  --jv-core-glow: radial-gradient(
+    ellipse 52% 46% at 50% 42%,
+    rgba(0, 94, 99, 0.09),
+    transparent 70%
+  );
+
+  font-family: var(--jv-font-sans);
+  background-color: var(--jv-bg);
+  color: var(--jv-ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.jarvis-spatial[data-theme="dark"] {
+  color-scheme: dark;
+
+  --jv-bg: #0d141b;
+  --jv-well: #091016;
+  --jv-surface: #18232e;
+  --jv-surface-hover: #1e2c3a;
+  --jv-glass: rgba(24, 35, 46, 0.8);
+  --jv-sheet: #1b2835;
+  --jv-scrim: rgba(4, 8, 12, 0.62);
+
+  --jv-ink: #f3f7fa;
+  --jv-ink-soft: #d5e0ea;
+  --jv-muted: #b1c0cf;
+  --jv-faint: #7c90a4;
+
+  --jv-line: rgba(243, 247, 250, 0.1);
+  --jv-line-strong: rgba(243, 247, 250, 0.2);
+  --jv-rim-top: rgba(255, 255, 255, 0.12);
+  --jv-rim-bottom: rgba(0, 0, 0, 0.36);
+  --jv-inset-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.42);
+  --jv-shadow-d2:
+    0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 4px 16px rgba(0, 0, 0, 0.36);
+  --jv-shadow-d3:
+    0 1px 0 rgba(255, 255, 255, 0.09) inset, 0 8px 28px rgba(0, 0, 0, 0.48);
+  --jv-shadow-d4: 0 18px 48px rgba(0, 0, 0, 0.64);
+
+  --jv-accent: #70ddd0;
+  --jv-accent-hover: #8be6db;
+  --jv-accent-ink: #091318;
+  --jv-accent-soft: rgba(112, 221, 208, 0.14);
+  --jv-accent-line: rgba(112, 221, 208, 0.34);
+
+  --jv-review: #f2b660;
+  --jv-review-soft: rgba(242, 182, 96, 0.14);
+  --jv-review-line: rgba(242, 182, 96, 0.38);
+
+  --jv-ok: #5dd39e;
+  --jv-ok-soft: rgba(93, 211, 158, 0.14);
+  --jv-ok-line: rgba(93, 211, 158, 0.32);
+
+  --jv-bad: #f28b82;
+  --jv-bad-soft: rgba(242, 139, 130, 0.14);
+  --jv-bad-line: rgba(242, 139, 130, 0.32);
+
+  --jv-core-glow: radial-gradient(
+    ellipse 52% 46% at 50% 42%,
+    rgba(112, 221, 208, 0.11),
+    transparent 70%
+  );
+}
+
+/* Opaque accessibility mode — disables blur translucency */
+.jarvis-spatial[data-opaque="true"] {
+  --jv-glass: var(--jv-surface);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .jarvis-spatial {
+    --jv-glass: var(--jv-surface);
+  }
+}
+
+/* Compatibility bridge while migrating legacy command-deck components inside .jarvis-spatial */
+.jarvis-spatial {
+  --cd-bg: var(--jv-bg);
+  --cd-surface: var(--jv-surface);
+  --cd-surface-2: var(--jv-well);
+  --cd-surface-3: var(--jv-surface-hover);
+  --cd-line: var(--jv-line);
+  --cd-line-strong: var(--jv-line-strong);
+  --cd-line-subtle: var(--jv-line);
+  --cd-text: var(--jv-ink);
+  --cd-text-soft: var(--jv-ink-soft);
+  --cd-muted: var(--jv-muted);
+  --cd-faint: var(--jv-faint);
+  --cd-btn-bg: var(--jv-accent);
+  --cd-btn-ink: var(--jv-accent-ink);
+  --cd-btn-bg-hover: var(--jv-accent-hover);
+  --cd-signal: var(--jv-accent);
+  --cd-review: var(--jv-review);
+  --cd-warn: var(--jv-review);
+  --cd-ok: var(--jv-ok);
+  --cd-bad: var(--jv-bad);
+  --cd-focus: var(--jv-accent);
+  --cd-focus-ring: var(--jv-accent-line);
+  --cd-font-sans: var(--jv-font-sans);
+  --cd-font-mono: var(--jv-font-mono);
+}
+
+/* Utility classes for D0–D4 surfaces */
+.jarvis-spatial .jv-d0 {
+  background-color: var(--jv-bg);
+}
+
+.jarvis-spatial .jv-d1 {
+  background-color: var(--jv-well);
+  border: 1px solid var(--jv-line);
+  box-shadow: var(--jv-inset-shadow);
+}
+
+.jarvis-spatial .jv-d2 {
+  background-color: var(--jv-surface);
+  border: 1px solid var(--jv-line);
+  border-top-color: var(--jv-rim-top);
+  box-shadow: var(--jv-shadow-d2);
+}
+
+.jarvis-spatial .jv-d3 {
+  background-color: var(--jv-glass);
+  border: 1px solid var(--jv-line);
+  border-top-color: var(--jv-rim-top);
+  box-shadow: var(--jv-shadow-d3);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.jarvis-spatial[data-opaque="true"] .jv-d3 {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.jarvis-spatial .jv-d4 {
+  background-color: var(--jv-sheet);
+  border: 1px solid var(--jv-line-strong);
+  box-shadow: var(--jv-shadow-d4);
+}
+
+/* Tactile micro-interactions (transform/shadow only; hit target stays fixed) */
+.jarvis-spatial .jv-pressable {
+  transition:
+    transform var(--jv-dur-press) var(--jv-ease-out),
+    box-shadow var(--jv-dur-press) var(--jv-ease-out),
+    background-color var(--jv-dur-hover) var(--jv-ease-out);
+}
+.jarvis-spatial .jv-pressable:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.jarvis-spatial .jv-hover-lift {
+  transition:
+    transform var(--jv-dur-hover) var(--jv-ease-out),
+    box-shadow var(--jv-dur-hover) var(--jv-ease-out);
+}
+.jarvis-spatial .jv-hover-lift:hover {
+  transform: translateY(-2px);
+}
+
+/* Crisp focus visible outside surface */
+.jarvis-spatial :focus-visible {
+  outline: 2px solid var(--jv-accent);
+  outline-offset: 2px;
+}
+
+.jarvis-spatial .font-mono,
+.jarvis-spatial code,
+.jarvis-spatial kbd {
+  font-family: var(--jv-font-mono);
+}
+
+.jarvis-spatial .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbar */
+.jarvis-spatial ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.jarvis-spatial ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.jarvis-spatial ::-webkit-scrollbar-thumb {
+  background: var(--jv-line-strong);
+  border-radius: 9999px;
+}
+
+/* Mandatory reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .jarvis-spatial *,
+  .jarvis-spatial *::before,
+  .jarvis-spatial *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .jarvis-spatial .jv-hover-lift:hover,
+  .jarvis-spatial .jv-pressable:active {
+    transform: none !important;
+  }
+}

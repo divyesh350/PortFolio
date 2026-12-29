@@ -4,6 +4,8 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { unescapeHtml } from "@/lib/html-unescape";
 import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
+import { SpatialShell } from "@/components/jarvis/spatial/spatial-shell";
+import { useIsSpatial } from "@/components/jarvis/spatial/use-is-spatial";
 import { workspace } from "@/lib/workspace-client";
 type Inbox = {
   account: string;
@@ -44,6 +46,7 @@ type Detail = {
 const btn =
   "rounded-lg border border-cd-line px-3 py-2 hover:bg-cd-line active:bg-cd-surface-2 disabled:opacity-50";
 export default function Mail() {
+  const isSpatial = useIsSpatial();
   const [data, set] = useState<Inbox>(),
     [tab, choose] = useState(0),
     [cursor, page] = useState(""),
@@ -123,18 +126,22 @@ export default function Mail() {
   }
   const match = (value: string) =>
     value.toLowerCase().includes(filter.toLowerCase());
-  return (
-    <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-10">
-      <nav className="flex justify-between text-sm text-cd-muted">
-        <Link href="/today" className="inline-flex items-center gap-1.5">
-          <ArrowLeft className="size-3.5" aria-hidden="true" />
-          Today
-        </Link>
-        <Link href="/settings">Connections</Link>
-      </nav>
+  const mailContent = (
+    <div className="mx-auto max-w-6xl space-y-6">
+      {!isSpatial ? (
+        <nav className="flex justify-between text-sm text-cd-muted">
+          <Link href="/today" className="inline-flex items-center gap-1.5">
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            Today
+          </Link>
+          <Link href="/settings">Connections</Link>
+        </nav>
+      ) : null}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Mail</h1>
+          {!isSpatial ? (
+            <h1 className="text-3xl font-semibold tracking-tight">Mail</h1>
+          ) : null}
           <p className="text-sm text-cd-muted">{data?.account}</p>
         </div>
         <button
@@ -440,6 +447,12 @@ export default function Mail() {
           </section>
         </div>
       )}
-    </main>
+    </div>
   );
+
+  if (isSpatial) {
+    return <SpatialShell title="Mail">{mailContent}</SpatialShell>;
+  }
+
+  return <main className="px-4 py-8 md:px-10">{mailContent}</main>;
 }

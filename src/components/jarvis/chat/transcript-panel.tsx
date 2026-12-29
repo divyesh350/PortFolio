@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { ExecutionTracePanel } from "@/components/jarvis/chat/execution-trace-panel";
 import { RequestActions } from "@/components/jarvis/request-actions";
+import { AdaptiveBlockRenderer } from "@/components/jarvis/shared/adaptive-block-renderer";
 import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
 import { SwarmPanel } from "@/components/jarvis/shared/swarm-panel";
 import { TurnActionCards } from "@/components/jarvis/turn-action-cards";
@@ -267,6 +268,13 @@ const MessageRow = memo(function MessageRow({
         ) : (
           <div className="space-y-3 py-1 text-cd-text">
             <JarvisMarkdown content={msg.content} />
+            {Array.isArray(
+              (msg.metadata as { blocks?: unknown } | undefined)?.blocks,
+            ) ? (
+              <AdaptiveBlockRenderer
+                blocks={(msg.metadata as { blocks?: unknown }).blocks}
+              />
+            ) : null}
             <RequestActions
               text={msg.content}
               busy={isLoading}

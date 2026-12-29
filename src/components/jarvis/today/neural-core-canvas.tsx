@@ -10,7 +10,15 @@
 
 "use client";
 
-import { useEffect, useImperativeHandle, useRef, forwardRef } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  forwardRef,
+} from "react";
+import { StaticCoreFallback } from "@/components/jarvis/spatial/three/static-core-fallback";
+import { computeSafeDpr } from "@/components/jarvis/spatial/three/use-webgl-lifecycle";
 import type {
   BrainRegionId,
   OrbitItemDto,
@@ -232,6 +240,16 @@ export const NeuralCoreCanvas = forwardRef<
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   const orbitRef = useRef(orbitItems);
   const selectedRegionRef = useRef(selectedRegionId);
   const activeToolIdsRef = useRef(activeToolIds);
@@ -328,7 +346,7 @@ export const NeuralCoreCanvas = forwardRef<
     };
 
     const resize = () => {
-      DPR = Math.min(window.devicePixelRatio || 1, 2);
+      DPR = computeSafeDpr(window.innerWidth, window.devicePixelRatio || 1);
       const nextW = Math.round(cv.clientWidth);
       const nextH = Math.round(cv.clientHeight);
       if (nextW <= 0 || nextH <= 0) return;
@@ -1242,6 +1260,17 @@ export const NeuralCoreCanvas = forwardRef<
       cv.removeEventListener("pointerup", onUp);
     };
   }, [subscribeSignals]);
+
+  if (reducedMotion) {
+    return (
+      <div className="pointer-events-auto absolute inset-0 grid place-items-center">
+        <StaticCoreFallback
+          state={activeToolIds.size > 0 ? "active" : "idle"}
+          onSelect={onClickCoreOrb}
+        />
+      </div>
+    );
+  }
 
   return (
     <canvas

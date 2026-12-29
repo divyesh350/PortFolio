@@ -1,8 +1,13 @@
 /**
  * @file execution-trace-panel.tsx
  * @description Glass-Box Live Execution Trace component for JARVIS Chat — displays
- *              real-time backend SSE steps (routing, RAG, tool calls, LLM reasoning,
- *              timings, and expandable payloads) both while running and after completion.
+ *              real-time backend SSE steps (routing, RAG, tool calls, timings,
+ *              receipts, and expandable sanitized payloads).
+ *
+ *              AF-19 fixes:
+ *              - Uses true wall-clock elapsed time instead of summing parallel latencies.
+ *              - Uses explicit status icon/label mapping instead of defaulting unknown
+ *                statuses to a green check mark.
  */
 
 "use client";
@@ -14,11 +19,95 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Cpu,
   Loader2,
+  PauseCircle,
+  ShieldAlert,
+  Slash,
 } from "lucide-react";
 import type { ToolCallEventDto } from "@/components/jarvis/types";
+import { getSpatialStatusMeta } from "@/components/jarvis/spatial/primitives/status-badge";
 import { cn } from "@/lib/cn";
+
+/**
+ * Computes true wall-clock elapsed milliseconds across a sorted or unsorted set
+ * of execution events. Avoids over-counting parallel work by summing latencies.
+ */
+export function computeWallClockElapsedMs(
+  events: readonly ToolCallEventDto[],
+): number | null {
+  const timestamps = events
+    .map((ev) => (ev.createdAt ? Date.parse(ev.createdAt) : Number.NaN))
+    .filter(Number.isFinite);
+  if (timestamps.length < 2) {
+    // Only one timestamp available: fall back to single-event latency when present
+    if (events.length === 1 && typeof events[0]?.latencyMs === "number") {
+      return Math.max(0, events[0].latencyMs);
+    }
+    return null;
+  }
+  return Math.max(0, Math.max(...timestamps) - Math.min(...timestamps));
+}
+
+function StepStatusIcon({ status }: { status: string }) {
+  const normalized = status.toLowerCase();
+  const meta = getSpatialStatusMeta(normalized);
+  if (normalized === "running") {
+    return (
+      <Loader2
+        className="mt-0.5 size-3 shrink-0 animate-spin text-cd-text"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (normalized === "paused") {
+    return (
+      <PauseCircle
+        className="mt-0.5 size-3 shrink-0 text-cd-muted"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (normalized === "cancelled") {
+    return (
+      <Slash
+        className="mt-0.5 size-3 shrink-0 text-cd-muted"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (meta.tone === "ok") {
+    return (
+      <CheckCircle2
+        className="mt-0.5 size-3 shrink-0 text-cd-ok"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (meta.tone === "review") {
+    return (
+      <ShieldAlert
+        className="mt-0.5 size-3 shrink-0 text-cd-warn"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (meta.tone === "bad") {
+    return (
+      <AlertCircle
+        className="mt-0.5 size-3 shrink-0 text-cd-bad"
+        aria-hidden="true"
+      />
+    );
+  }
+  return (
+    <Clock
+      className="mt-0.5 size-3 shrink-0 text-cd-muted"
+      aria-hidden="true"
+    />
+  );
+}
 
 interface ExecutionTracePanelProps {
   events: ToolCallEventDto[];
@@ -39,13 +128,14 @@ export function ExecutionTracePanel({
   if (!isLive && events.length === 0) return null;
 
   const sorted = [...events].sort((a, b) => a.sequence - b.sequence);
-  const totalMs = sorted.reduce((acc, ev) => acc + (ev.latencyMs ?? 0), 0);
+  const elapsedMs = computeWallClockElapsedMs(sorted);
 
   return (
     <div className="my-2 rounded-xl border border-cd-line bg-cd-bg/70 text-xs">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-cd-surface/40"
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -61,14 +151,17 @@ export function ExecutionTracePanel({
             />
           )}
           <span className="font-mono text-3xs font-semibold tracking-wider text-cd-text uppercase">
-            {isLive ? "Live Backend Execution" : "Backend Execution Trace"}
+            {isLive ? "Live Activity" : "Activity Trace"}
           </span>
-          <span className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted">
+          <span className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted tabular-nums">
             {sorted.length} {sorted.length === 1 ? "step" : "steps"}
           </span>
-          {totalMs > 0 ? (
-            <span className="font-mono text-3xs text-cd-faint">
-              {totalMs}ms
+          {elapsedMs !== null && elapsedMs > 0 ? (
+            <span
+              className="font-mono text-3xs text-cd-faint tabular-nums"
+              title="Wall-clock elapsed time"
+            >
+              {elapsedMs}ms elapsed
             </span>
           ) : null}
           {isLive ? (
@@ -78,7 +171,7 @@ export function ExecutionTracePanel({
                 connected ? "text-cd-ok" : "text-cd-muted",
               )}
             >
-              · {connected ? "SSE Live" : "Connecting…"}
+              · {connected ? "Live" : "Reconnecting…"}
             </span>
           ) : null}
         </div>
@@ -98,8 +191,7 @@ export function ExecutionTracePanel({
             </div>
           ) : (
             sorted.map((ev) => {
-              const isErr = ev.status === "error";
-              const isRunning = ev.status === "running";
+              const statusMeta = getSpatialStatusMeta(ev.status);
               const hasPayload =
                 ev.payload && Object.keys(ev.payload).length > 0;
               const payloadOpen = openPayloadId === ev.id;
@@ -108,13 +200,7 @@ export function ExecutionTracePanel({
                 <div key={ev.id} className="py-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-start gap-2">
-                      {isRunning ? (
-                        <Loader2 className="mt-0.5 size-3 shrink-0 animate-spin text-cd-text" />
-                      ) : isErr ? (
-                        <AlertCircle className="mt-0.5 size-3 shrink-0 text-cd-bad" />
-                      ) : (
-                        <CheckCircle2 className="mt-0.5 size-3 shrink-0 text-cd-ok" />
-                      )}
+                      <StepStatusIcon status={ev.status} />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded-sm border border-cd-line bg-cd-surface px-1.5 py-0.5 font-mono text-3xs text-cd-text uppercase">
@@ -129,6 +215,9 @@ export function ExecutionTracePanel({
                               {ev.eventType}
                             </span>
                           )}
+                          <span className="font-mono text-3xs text-cd-muted">
+                            {statusMeta.label}
+                          </span>
                         </div>
                         <p className="mt-0.5 text-2xs/snug text-cd-text">
                           {ev.eventType === "decision" && ev.payload
@@ -146,7 +235,7 @@ export function ExecutionTracePanel({
 
                     <div className="flex shrink-0 items-center gap-1.5">
                       {ev.latencyMs !== null && ev.latencyMs !== undefined ? (
-                        <span className="font-mono text-3xs text-cd-faint">
+                        <span className="font-mono text-3xs text-cd-faint tabular-nums">
                           {ev.latencyMs}ms
                         </span>
                       ) : null}

@@ -12,9 +12,30 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { Menu, Search, X } from "lucide-react";
 import { LogoutButton } from "@/components/admin/logout-button";
+import { SpatialThemeSwitcher } from "@/components/jarvis/spatial/primitives/theme-switcher";
+import { SpatialShell } from "@/components/jarvis/spatial/spatial-shell";
+import { useIsSpatial } from "@/components/jarvis/spatial/use-is-spatial";
+import { useShellUiStore } from "@/lib/jarvis/shell-ui-store";
 import { cn } from "@/lib/cn";
+
+const ROUTE_TITLES: Record<string, string> = {
+  "/today": "Today",
+  "/chat": "Chat",
+  "/tasks": "Agent runs",
+  "/life-os": "Life OS",
+  "/artifacts": "Library",
+  "/brain": "Brain",
+  "/obsidian": "Obsidian",
+  "/mail": "Mail",
+  "/browser": "Browser",
+  "/career": "Career",
+  "/recruiter": "Recruiter",
+  "/agents": "Agents",
+  "/skills": "Skills",
+  "/settings": "Settings",
+};
 
 const groups = [
   { label: "Today", links: [{ href: "/today", label: "Today" }] },
@@ -201,6 +222,8 @@ function MobileNavigation() {
   );
 }
 export function JarvisPageHeader({ title = "JARVIS" }: { title?: string }) {
+  const isSpatial = useIsSpatial();
+  const setCommandOpen = useShellUiStore((s) => s.setCommandOpen);
   return (
     <header className="sticky top-0 z-20 border-b border-cd-line bg-cd-surface/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:h-16 lg:px-8">
@@ -210,7 +233,23 @@ export function JarvisPageHeader({ title = "JARVIS" }: { title?: string }) {
         >
           {title}
         </Link>
-        <div className="flex min-w-0 flex-1 justify-end">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          {isSpatial ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                aria-label="Search (Command K)"
+                className="jv-d1 jv-pressable inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-xs text-jv-muted hover:text-jv-ink"
+              >
+                <Search className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Search</span>
+              </button>
+              <div className="hidden sm:block">
+                <SpatialThemeSwitcher compact />
+              </div>
+            </>
+          ) : null}
           <MobileNavigation />
           <JarvisHudNav className="hidden lg:inline-flex" />
         </div>
@@ -228,6 +267,22 @@ export function JarvisPageShell({
   children: React.ReactNode;
   className?: string;
 }) {
+  const isSpatial = useIsSpatial();
+  const pathname = usePathname() ?? "";
+
+  if (isSpatial) {
+    const matched = Object.entries(ROUTE_TITLES).find(
+      ([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    );
+    const resolvedTitle =
+      title !== "JARVIS" ? title : (matched?.[1] ?? "JARVIS");
+    return (
+      <SpatialShell title={resolvedTitle} className={className}>
+        <div className="mx-auto w-full max-w-6xl min-w-0">{children}</div>
+      </SpatialShell>
+    );
+  }
+
   return (
     <div className="relative flex min-h-screen flex-col bg-cd-bg text-cd-text">
       <div

@@ -11,6 +11,8 @@ import { GithubReader } from "./github-reader";
 import { McpConnectionsPanel } from "./mcp-connections-panel";
 import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
 import { StatusPill } from "@/components/jarvis/shared/status-pill";
+import { SpatialShell } from "@/components/jarvis/spatial/spatial-shell";
+import { useIsSpatial } from "@/components/jarvis/spatial/use-is-spatial";
 import { AgentListResponseSchema } from "@/lib/jarvis/contracts";
 
 async function fetchAgents() {
@@ -23,24 +25,29 @@ async function fetchAgents() {
 }
 
 export function AgentsWorkspace() {
+  const isSpatial = useIsSpatial();
   const query = useQuery({
     queryKey: ["jarvis", "agents"],
     queryFn: fetchAgents,
   });
 
-  return (
-    <main className="mx-auto flex w-full max-w-[1680px] flex-col gap-6 p-4 md:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <JarvisHudNav />
-        <span className="font-mono text-xs text-cd-muted">
-          Runtime: {query.data?.runtime ?? "—"}
-        </span>
-      </div>
+  const content = (
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6">
+      {!isSpatial ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <JarvisHudNav />
+          <span className="font-mono text-xs text-cd-muted">
+            Runtime: {query.data?.runtime ?? "—"}
+          </span>
+        </div>
+      ) : null}
 
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold text-cd-text md:text-3xl">
-          Agents
-        </h1>
+        {!isSpatial ? (
+          <h1 className="text-2xl font-semibold text-cd-text md:text-3xl">
+            Agents
+          </h1>
+        ) : null}
         <p className="text-sm text-cd-muted">
           Scoped specialist configurations. No agent can widen your account
           permissions or bypass approvals.
@@ -94,6 +101,14 @@ export function AgentsWorkspace() {
           ))}
         </div>
       )}
-    </main>
+    </div>
+  );
+
+  if (isSpatial) {
+    return <SpatialShell title="Agents">{content}</SpatialShell>;
+  }
+
+  return (
+    <main className="mx-auto w-full max-w-[1680px] p-4 md:p-6">{content}</main>
   );
 }

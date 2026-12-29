@@ -171,6 +171,22 @@ export async function proxy(request: NextRequest) {
   const { jarvisHost } = configuredHosts;
   const authenticated = await hasValidSession(request);
 
+  const shellParam = request.nextUrl.searchParams.get("shell");
+  const attachShellCookie = (response: NextResponse) => {
+    if (
+      (shellParam === "spatial" || shellParam === "legacy") &&
+      (isJarvisProtectedPath(pathname) || pathname === "/login")
+    ) {
+      response.cookies.set("jv_shell", shellParam, {
+        path: "/",
+        maxAge: 60 * 60 * 24 * 365,
+        sameSite: "lax",
+        httpOnly: false,
+      });
+    }
+    return response;
+  };
+
   if (host === jarvisHost && authenticated && pathname === "/browser/test") {
     return NextResponse.redirect(new URL("/today", request.url));
   }
@@ -186,7 +202,7 @@ export async function proxy(request: NextRequest) {
           signal: AbortSignal.timeout(3000),
         });
         if (result.ok && (await result.json()).authenticated === true)
-          return NextResponse.next();
+          return attachShellCookie(NextResponse.next());
       } catch {
         /* A closed or unavailable window falls through to sign-in. */
       }
@@ -203,7 +219,7 @@ export async function proxy(request: NextRequest) {
       if (authenticated) {
         return NextResponse.redirect(new URL("/today", request.url));
       }
-      return NextResponse.next();
+      return attachShellCookie(NextResponse.next());
     }
     if (pathname.startsWith("/admin")) {
       return NextResponse.redirect(
@@ -213,7 +229,7 @@ export async function proxy(request: NextRequest) {
     if (isJarvisProtectedPath(pathname) && !authenticated) {
       return NextResponse.redirect(new URL("/login", request.url));
     }
-    return NextResponse.next();
+    return attachShellCookie(NextResponse.next());
   }
 
   // Portfolio / Owner host (divyesh.mezudion.com) and localhost dev
@@ -232,14 +248,14 @@ export async function proxy(request: NextRequest) {
     if (authenticated) {
       return NextResponse.redirect(new URL("/today", request.url));
     }
-    return NextResponse.next();
+    return attachShellCookie(NextResponse.next());
   }
 
   if (isJarvisProtectedPath(pathname) && !authenticated) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  return NextResponse.next();
+  return attachShellCookie(NextResponse.next());
 }
 
 export const config = {

@@ -1,6 +1,14 @@
 "use client";
 
+/**
+ * @file error.tsx
+ * @description Shared JARVIS route error boundary preserving safe navigation
+ *              to Today during partial outages.
+ */
+
+import Link from "next/link";
 import { useEffect } from "react";
+import { AlertCircle, RotateCcw } from "lucide-react";
 
 export default function JarvisError({
   error,
@@ -14,10 +22,16 @@ export default function JarvisError({
   }, [error]);
 
   return (
-    <div className="mx-auto flex min-h-[60vh] w-full max-w-xl flex-col items-start justify-center gap-4 p-6">
-      <p className="text-xs font-medium tracking-widest text-cd-muted uppercase">
-        Workspace error
-      </p>
+    <div
+      role="alert"
+      className="mx-auto flex min-h-[60vh] w-full max-w-xl flex-col items-start justify-center gap-4 p-6"
+    >
+      <div className="flex items-center gap-2 text-cd-bad">
+        <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+        <span className="font-mono text-xs font-medium tracking-widest uppercase">
+          Workspace error
+        </span>
+      </div>
       <h1 className="text-2xl font-semibold text-cd-text">
         Unable to load this JARVIS view
       </h1>
@@ -25,13 +39,22 @@ export default function JarvisError({
         Retry loading the view. Your saved conversations, tasks, and approvals
         are unaffected.
       </p>
-      <button
-        type="button"
-        onClick={reset}
-        className="min-h-11 rounded-sm border border-cd-line bg-cd-surface px-4 py-2 text-sm font-medium text-cd-text hover:bg-cd-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cd-text"
-      >
-        Retry view
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={reset}
+          className="inline-flex min-h-11 items-center gap-2 rounded-full bg-cd-btn-bg px-5 text-sm font-medium text-cd-btn-ink hover:bg-cd-btn-bg-hover"
+        >
+          <RotateCcw className="size-4" aria-hidden="true" />
+          Retry view
+        </button>
+        <Link
+          href="/today"
+          className="inline-flex min-h-11 items-center rounded-full border border-cd-line bg-cd-surface px-5 text-sm font-medium text-cd-text no-underline hover:bg-cd-surface-2"
+        >
+          Return to Today
+        </Link>
+      </div>
     </div>
   );
 }
