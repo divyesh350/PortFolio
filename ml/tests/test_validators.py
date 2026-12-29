@@ -14,7 +14,9 @@ from ml.teacher.schema import CANONICAL_SYSTEM_PROMPT
 from ml.teacher.validators import DatasetValidator, scan_for_secrets
 
 
-def _make_record(rec_id: str, user: str, output: dict, *, lang: str = "en", ctx: str | None = None) -> dict:
+def _make_record(
+    rec_id: str, user: str, output: dict, *, lang: str = "en", ctx: str | None = None
+) -> dict:
     msgs = [{"role": "system", "content": CANONICAL_SYSTEM_PROMPT}]
     if ctx:
         msgs.append({"role": "system", "content": ctx})
@@ -59,7 +61,11 @@ def test_validator_enforces_approval_gate_on_write_tools() -> None:
             "tool_calls": [
                 {
                     "name": "gmail_propose_send",
-                    "arguments": {"to": "person@example.com", "subject": "Hi", "body": "Hello"},
+                    "arguments": {
+                        "to": "person@example.com",
+                        "subject": "Hi",
+                        "body": "Hello",
+                    },
                 }
             ],
             "reply": "Sending email.",
@@ -117,7 +123,9 @@ def test_validator_deduplicates_exact_and_semantic_records() -> None:
         "decision": "delegate",
         "intent": "recall",
         "agents": ["life_os"],
-        "tool_calls": [{"name": "life_os_read", "arguments": {"entity": "tasks"}}],
+        "tool_calls": [
+            {"name": "life_os_tasks_read", "arguments": {"entity": "tasks"}}
+        ],
         "reply": "Checking your Life OS tasks.",
     }
     r1 = _make_record("d1", "Show all my open tasks in Life OS", out)

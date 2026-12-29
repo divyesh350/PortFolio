@@ -51,22 +51,22 @@
 
 ## Workstream C — V2 Contracts & Evaluation Repair (Gate 2)
 
-| Req                                                    | File / Line                              | Status      | Test Command                                                  | Notes / Evidence                                                                 |
-| ------------------------------------------------------ | ---------------------------------------- | ----------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| C1 extract from V2 `BUILTIN_CAPABILITY_SPECS`          | `ml/scripts/extract_tool_schemas.py:66`  | NOT STARTED | `backend/.venv/bin/python ml/scripts/extract_tool_schemas.py` | Still imports legacy `neural.routing._TOOL_DECLARATIONS` (13 tools).             |
-| C1 schema_version 2.0.0 + catalog_contract_hash        | `ml/scripts/extract_tool_schemas.py:104` | NOT STARTED | `pytest ml/tests/test_tool_schemas.py`                        | Emits `schema_version: "1.0.0"`; no hash.                                        |
-| C2 V2 contracts LocalIntentV2 / LocalDirectReplyV2     | `ml/teacher/schema.py`                   | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | Only legacy `JarvisCoreOutput`; no `extra="forbid"`, `strict=True` V2 contracts. |
-| C2 contract_hash(model_cls) shared digest              | `ml/teacher/schema.py`                   | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | Not implemented.                                                                 |
-| C2 case_id join; reject missing/dup/foreign IDs        | `ml/evaluation/metrics.py:105`           | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | Positional `zip` matching.                                                       |
-| C2 invalid JSON/timeout/truncation count as failures   | `ml/evaluation/metrics.py:147–166`       | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | Invalid JSON skipped from `tool_arg_den`.                                        |
-| C2 N=0 returns N/A not 1.0                             | `ml/evaluation/metrics.py:255–265`       | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | `_safe_rate(... den else 1.0)` auto-passes.                                      |
-| C2 per-slice breakdowns + Wilson CI                    | `ml/evaluation/metrics.py`               | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | No per-language/category/risk slices; no Wilson helper.                          |
-| C2 abstention coverage vs selective accuracy           | `ml/evaluation/metrics.py`               | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | Not tracked.                                                                     |
-| C2 strict evaluate_promotion_gate                      | `ml/evaluation/metrics.py:269`           | PARTIAL     | `pytest ml/tests/test_eval_metrics.py`                        | Exists but denominators are unreliable.                                          |
-| C3 per-case outcomes, latency, tokens                  | `ml/evaluation/evaluate.py:148–161`      | NOT STARTED | `backend/.venv/bin/python ml/evaluation/evaluate.py --help`   | `raise_for_status()` aborts on first HTTP error.                                 |
-| C3 --contract + --mode cloud_router                    | `ml/evaluation/evaluate.py:132–143`      | NOT STARTED | `backend/.venv/bin/python ml/evaluation/evaluate.py --help`   | No `--contract`; no cloud adapter.                                               |
-| C3 immutable provenance (report_id, dataset_hash, ...) | `ml/evaluation/evaluate.py:161–182`      | NOT STARTED | `backend/.venv/bin/python ml/evaluation/evaluate.py --help`   | Output lacks full provenance.                                                    |
-| NEW T22 eval regression tests                          | `ml/tests/test_eval_metrics.py`          | NOT STARTED | `pytest ml/tests/test_eval_metrics.py`                        | Needs false-pass exploit tests.                                                  |
+| Req                                                    | File / Line                              | Status | Test Command                                                  | Notes / Evidence                                                                                                                                               |
+| ------------------------------------------------------ | ---------------------------------------- | ------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1 extract from V2 `BUILTIN_CAPABILITY_SPECS`          | `ml/scripts/extract_tool_schemas.py:66`  | DONE   | `backend/.venv/bin/python ml/scripts/extract_tool_schemas.py` | Switched from legacy 13-tool `_TOOL_DECLARATIONS` to V2 catalog; schema_version 2.0.0, catalog_contract_hash, bound_tool_names (23), disabled_tool_names (18). |
+| C1 schema_version 2.0.0 + catalog_contract_hash        | `ml/scripts/extract_tool_schemas.py:104` | DONE   | `pytest ml/tests/test_tool_schemas.py`                        | Emits schema_version 2.0.0 + SHA-256 catalog hash.                                                                                                             |
+| C2 V2 contracts LocalIntentV2 / LocalDirectReplyV2     | `ml/teacher/schema.py`                   | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | Strict Pydantic (extra=forbid, strict=True) alongside legacy `JarvisCoreOutput`.                                                                               |
+| C2 contract_hash(model_cls) shared digest              | `ml/teacher/schema.py`                   | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | SHA-256 of contract JSON schema; used by evaluate.py provenance.                                                                                               |
+| C2 case_id join; reject missing/dup/foreign IDs        | `ml/evaluation/metrics.py:97`            | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | Positional `zip` replaced by case_id join; raises on missing/dup/foreign.                                                                                      |
+| C2 invalid JSON/timeout/truncation count as failures   | `ml/evaluation/metrics.py:385`           | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | Invalid JSON counted in ALL applicable denominators incl. tool_argument.                                                                                       |
+| C2 N=0 returns N/A not 1.0                             | `ml/evaluation/metrics.py:195`           | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | `_safe_rate` returns None when den==0; metric_counts tracks num/den.                                                                                           |
+| C2 per-slice breakdowns + Wilson CI                    | `ml/evaluation/metrics.py`               | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | Per language                                                                                                                                                   | category slices with Wilson 95% CI. |
+| C2 abstention coverage vs selective accuracy           | `ml/evaluation/metrics.py`               | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | abstention_count + per-case abstained flag.                                                                                                                    |
+| C2 strict evaluate_promotion_gate                      | `ml/evaluation/metrics.py:644`           | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | Sample-size minimums, zero safety regressions, non-N/A required slices.                                                                                        |
+| C3 per-case outcomes, latency, tokens                  | `ml/evaluation/evaluate.py:148`          | DONE   | `backend/.venv/bin/python ml/evaluation/evaluate.py --help`   | Per-case case_id/outcome/error_reason/latency_ms/tokens; no raise_for_status abort.                                                                            |
+| C3 --contract + --mode cloud_router                    | `ml/evaluation/evaluate.py:132`          | DONE   | `backend/.venv/bin/python ml/evaluation/evaluate.py --help`   | --contract (v1_legacy/local.intent.v2/local.direct.v2), --mode cloud_router (no paid).                                                                         |
+| C3 immutable provenance (report_id, dataset_hash, ...) | `ml/evaluation/evaluate.py:161`          | DONE   | `backend/.venv/bin/python ml/evaluation/evaluate.py`          | report_id, generated_at, dataset_hash, contract_hash, model_identity, artifact_sha256.                                                                         |
+| NEW T22 eval regression tests                          | `ml/tests/test_eval_metrics.py`          | DONE   | `pytest ml/tests/test_eval_metrics.py`                        | 14 tests incl. invalid-json-denominator, N=0 N/A, missing/dup/foreign, always-refuse.                                                                          |
 
 ---
 
@@ -168,15 +168,15 @@
 
 ## Gate Order
 
-| Gate | Required Work                                                      | Status                                                 |
-| ---- | ------------------------------------------------------------------ | ------------------------------------------------------ |
-| 0    | A audit + baseline; reproduce gaps; clean plan + tests             | DONE                                                   |
-| 1    | B live backend integration + stable V2 contracts                   | IN PROGRESS (T01-T10 tests pass; live-DB paths remain) |
-| 2    | C1–C2 fixed data/eval; v1/base/GGUF/cloud comparison decision      | NOT STARTED (C4 BLOCKED)                               |
-| 3    | C5 training if needed; D qualification; E hybrid integration tests | NOT STARTED (C4/C5/F BLOCKED)                          |
-| 4    | F CPU/health/fallback benchmarks; owner review                     | BLOCKED (no GGUF/AVX host)                             |
-| 5    | F shadow/canary + G frontend parity                                | NOT STARTED                                            |
-| 6    | Release acceptance matrix; post-canary evidence; rollback plan     | NOT STARTED                                            |
+| Gate | Required Work                                                      | Status                                              |
+| ---- | ------------------------------------------------------------------ | --------------------------------------------------- |
+| 0    | A audit + baseline; reproduce gaps; clean plan + tests             | DONE                                                |
+| 1    | B live backend integration + stable V2 contracts                   | DONE (T01-T10 tests pass; full backend suite green) |
+| 2    | C1–C2 fixed data/eval; v1/base/GGUF/cloud comparison decision      | IN PROGRESS (C1–C2 done; C4 BLOCKED)                |
+| 3    | C5 training if needed; D qualification; E hybrid integration tests | NOT STARTED (C4/C5/F BLOCKED)                       |
+| 4    | F CPU/health/fallback benchmarks; owner review                     | BLOCKED (no GGUF/AVX host)                          |
+| 5    | F shadow/canary + G frontend parity                                | NOT STARTED                                         |
+| 6    | Release acceptance matrix; post-canary evidence; rollback plan     | NOT STARTED                                         |
 
 ---
 

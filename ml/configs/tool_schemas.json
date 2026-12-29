@@ -1,10 +1,11 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
+  "catalog_contract_hash": "68b3b656917ef031545db68911a0c4786a2702a5ec5ad6a4c3097d22137960b3",
   "source_files": [
-    "backend/app/services/neural/routing.py",
-    "backend/app/services/agent_registry.py",
-    "backend/app/services/swarm/types.py",
-    "backend/app/services/run_state.py"
+    "backend/app/services/agent_runtime/catalog/registry.py",
+    "backend/app/services/agent_runtime/catalog/live_handlers.py",
+    "backend/app/services/agent_runtime/catalog/discovery.py",
+    "backend/app/services/agent_runtime/swarm/types.py"
   ],
   "agents": [
     {
@@ -123,16 +124,214 @@
     "strategy"
   ],
   "tools": {
-    "life_os_read": {
-      "name": "life_os_read",
-      "description": "Read current Projects, Tasks (with subtasks), Habits, Goals, Schedules, Finance Budgets/Entries/Commitments, and Reminders. Supports optional filtering and pagination.",
+    "web_search": {
+      "name": "web_search",
+      "description": "Search public web pages and return source-backed URLs and excerpts.",
       "parameters": {
-        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "limit": {
+            "default": 6,
+            "maximum": 20,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "recency_days": {
+            "anyOf": [
+              {
+                "maximum": 365,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recency Days"
+          }
+        },
+        "required": ["query"],
+        "title": "WebSearchArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": true,
+      "risk": "read",
+      "capability": "web.search",
+      "cost_tier": "free",
+      "data_scope": "public_web",
+      "bound": true
+    },
+    "web_news": {
+      "name": "web_news",
+      "description": "Fetch recent news and release notes with publication provenance.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "limit": {
+            "default": 6,
+            "maximum": 20,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "recency_days": {
+            "anyOf": [
+              {
+                "maximum": 365,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recency Days"
+          }
+        },
+        "required": ["query"],
+        "title": "WebSearchArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "web.news",
+      "cost_tier": "free",
+      "data_scope": "public_web",
+      "bound": true
+    },
+    "web_extract": {
+      "name": "web_extract",
+      "description": "Extract readable content or structured tables from a known public URL.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "maxLength": 1000,
+            "minLength": 8,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": ["url"],
+        "title": "WebExtractArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "web.extract",
+      "cost_tier": "free",
+      "data_scope": "public_web",
+      "bound": true
+    },
+    "discover_local_businesses": {
+      "name": "discover_local_businesses",
+      "description": "Find real establishments by category and location; missing website means not listed.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "location": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Location",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 25,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": ["category", "location"],
+        "title": "LocalBusinessArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "local_business.search",
+      "cost_tier": "metered",
+      "data_scope": "public_business_data",
+      "bound": true
+    },
+    "draft_business_pitch": {
+      "name": "draft_business_pitch",
+      "description": "Draft personalized outreach text from verified highlights without contacting anyone.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "business_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Business Name",
+            "type": "string"
+          },
+          "verified_highlights": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Verified Highlights",
+            "type": "array"
+          },
+          "tone": {
+            "default": "concise_consultative",
+            "maxLength": 64,
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": ["business_name"],
+        "title": "PitchDraftArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "business.pitch.draft",
+      "cost_tier": "free",
+      "data_scope": "public_business_data",
+      "bound": true
+    },
+    "life_os_tasks_read": {
+      "name": "life_os_tasks_read",
+      "description": "Read scoped open, overdue, or due tasks without loading finance or mail records.",
+      "parameters": {
+        "additionalProperties": false,
         "properties": {
           "entity": {
-            "type": "string",
+            "default": "tasks",
             "enum": [
-              "all",
               "tasks",
               "projects",
               "habits",
@@ -140,370 +339,959 @@
               "reminders",
               "schedules",
               "finance",
-              "budgets"
-            ]
+              "budgets",
+              "all"
+            ],
+            "title": "Entity",
+            "type": "string"
           },
           "search": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Search"
           },
           "status": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
           },
           "due": {
-            "type": "string",
-            "enum": ["overdue", "today", "tomorrow", "upcoming"]
+            "anyOf": [
+              {
+                "enum": ["overdue", "today", "tomorrow", "upcoming"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Due"
           },
           "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
             "type": "integer"
           },
           "offset": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Offset",
             "type": "integer"
           }
         },
-        "required": []
+        "title": "LifeOsReadArgs",
+        "type": "object"
       },
       "requires_approval": false,
       "is_write": false,
-      "swarm_read_only": true
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "life_os.tasks.read",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
     },
-    "propose_crud": {
-      "name": "propose_crud",
-      "description": "Queue an approval-gated Create, Update, or Delete proposal for ANY Life OS or Finance entity (project, task, subtask, habit, habit_log, goal, area, finance_entry, finance_budget, recurring_commitment, reminder, schedule). NEVER executes directly without user UI approval.",
+    "life_os_habits_read": {
+      "name": "life_os_habits_read",
+      "description": "Read scoped habits and completion streaks.",
       "parameters": {
-        "type": "object",
+        "additionalProperties": false,
         "properties": {
           "entity": {
-            "type": "string",
+            "default": "tasks",
             "enum": [
-              "project",
-              "task",
-              "subtask",
-              "habit",
-              "habit_log",
-              "goal",
-              "area",
-              "finance_entry",
-              "finance_budget",
-              "recurring_commitment",
-              "reminder",
-              "schedule"
-            ]
-          },
-          "operation": {
-            "type": "string",
-            "enum": ["create", "update", "delete"]
-          },
-          "targetId": {
+              "tasks",
+              "projects",
+              "habits",
+              "goals",
+              "reminders",
+              "schedules",
+              "finance",
+              "budgets",
+              "all"
+            ],
+            "title": "Entity",
             "type": "string"
           },
-          "matchTitle": {
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          },
-          "data": {
-            "type": "object"
-          }
-        },
-        "required": ["entity", "operation", "data"]
-      },
-      "requires_approval": true,
-      "is_write": true,
-      "swarm_read_only": false
-    },
-    "research": {
-      "name": "research",
-      "description": "Unified research tool — automatically routes to the best source. Use for ANY research question: local businesses, news, deep research, academic papers, code, laws, competitor analysis, market research. Just describe what you need.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "description": "Natural language research question or topic"
-          },
-          "context": {
-            "type": "object",
-            "properties": {
-              "projectRef": {
+          "search": {
+            "anyOf": [
+              {
                 "type": "string"
               },
-              "saveToObsidian": {
-                "type": "boolean"
+              {
+                "type": "null"
               }
-            }
-          }
-        },
-        "required": ["query"]
-      },
-      "requires_approval": false,
-      "is_write": false,
-      "swarm_read_only": true
-    },
-    "obsidian_save_note": {
-      "name": "obsidian_save_note",
-      "description": "Save a research report, brainstorm, or note into Obsidian vault and optionally link it bidirectionally to a WorkspaceProject.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string"
+            ],
+            "default": null,
+            "title": "Search"
           },
-          "content": {
-            "type": "string"
-          },
-          "folder": {
-            "type": "string"
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "projectRef": {
-            "type": "string"
-          }
-        },
-        "required": ["title", "content"]
-      },
-      "requires_approval": false,
-      "is_write": true,
-      "swarm_read_only": false
-    },
-    "obsidian_create_canvas": {
-      "name": "obsidian_create_canvas",
-      "description": "Create an Obsidian visual .canvas board for brainstorming or architecture mapping.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "title": {
-            "type": "string"
-          },
-          "cards": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "heading": {
-                  "type": "string"
-                },
-                "body": {
-                  "type": "string"
-                }
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
               }
-            }
-          }
-        },
-        "required": ["title", "cards"]
-      },
-      "requires_approval": false,
-      "is_write": true,
-      "swarm_read_only": false
-    },
-    "obsidian_read_note": {
-      "name": "obsidian_read_note",
-      "description": "Read an indexed Obsidian vault note by relative path or title.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
+            ],
+            "default": null,
+            "title": "Status"
           },
-          "title": {
-            "type": "string"
+          "due": {
+            "anyOf": [
+              {
+                "enum": ["overdue", "today", "tomorrow", "upcoming"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Due"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
           }
         },
-        "required": []
+        "title": "LifeOsReadArgs",
+        "type": "object"
       },
       "requires_approval": false,
       "is_write": false,
-      "swarm_read_only": true
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "life_os.habits.read",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
     },
-    "obsidian_search_vault": {
-      "name": "obsidian_search_vault",
-      "description": "Search indexed Obsidian vault notes. Optional folder prefix.",
+    "life_os_goals_read": {
+      "name": "life_os_goals_read",
+      "description": "Read scoped personal and quarterly goals.",
       "parameters": {
-        "type": "object",
+        "additionalProperties": false,
         "properties": {
-          "query": {
+          "entity": {
+            "default": "tasks",
+            "enum": [
+              "tasks",
+              "projects",
+              "habits",
+              "goals",
+              "reminders",
+              "schedules",
+              "finance",
+              "budgets",
+              "all"
+            ],
+            "title": "Entity",
             "type": "string"
           },
-          "folder": {
-            "type": "string"
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Search"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "enum": ["overdue", "today", "tomorrow", "upcoming"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Due"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
           }
         },
-        "required": ["query"]
+        "title": "LifeOsReadArgs",
+        "type": "object"
       },
       "requires_approval": false,
       "is_write": false,
-      "swarm_read_only": true
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "life_os.goals.read",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
     },
-    "obsidian_link_project": {
-      "name": "obsidian_link_project",
-      "description": "Link an existing Obsidian note to a Life OS WorkspaceProject hub note.",
+    "life_os_finance_read": {
+      "name": "life_os_finance_read",
+      "description": "Read scoped finance entries and budgets when explicitly requested.",
       "parameters": {
-        "type": "object",
+        "additionalProperties": false,
         "properties": {
-          "noteRelPath": {
+          "entity": {
+            "default": "tasks",
+            "enum": [
+              "tasks",
+              "projects",
+              "habits",
+              "goals",
+              "reminders",
+              "schedules",
+              "finance",
+              "budgets",
+              "all"
+            ],
+            "title": "Entity",
             "type": "string"
           },
-          "projectRef": {
-            "type": "string"
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Search"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "enum": ["overdue", "today", "tomorrow", "upcoming"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Due"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
           }
         },
-        "required": ["noteRelPath", "projectRef"]
+        "title": "LifeOsReadArgs",
+        "type": "object"
       },
       "requires_approval": false,
-      "is_write": true,
-      "swarm_read_only": false
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "life_os.finance.read",
+      "cost_tier": "free",
+      "data_scope": "private_finance",
+      "bound": true
     },
-    "gmail_check_attention": {
-      "name": "gmail_check_attention",
-      "description": "Sync Gmail inbox and check if any unread emails require attention.",
+    "career_resume_read": {
+      "name": "career_resume_read",
+      "description": "Read active resume drafts and versions for fit analysis.",
       "parameters": {
-        "type": "object",
+        "additionalProperties": false,
         "properties": {},
-        "required": []
+        "title": "EmptyQueryArgs",
+        "type": "object"
       },
       "requires_approval": false,
       "is_write": false,
-      "swarm_read_only": true
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "career.resume.read",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
     },
-    "gmail_propose_send": {
-      "name": "gmail_propose_send",
-      "description": "Queue an approval-gated email draft/send proposal via Gmail.",
+    "career_application_draft": {
+      "name": "career_application_draft",
+      "description": "Draft a tailored cover letter or application text without submitting.",
       "parameters": {
-        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job_description": {
+            "maxLength": 8000,
+            "minLength": 10,
+            "title": "Job Description",
+            "type": "string"
+          }
+        },
+        "required": ["job_description"],
+        "title": "CareerScoreArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "career.application.draft",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "browser_inspect": {
+      "name": "browser_inspect",
+      "description": "Inspect a live web page in the isolated worker browser (read-only).",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "maxLength": 1000,
+            "minLength": 8,
+            "title": "Url",
+            "type": "string"
+          },
+          "objective": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Objective",
+            "type": "string"
+          }
+        },
+        "required": ["url", "objective"],
+        "title": "BrowserInspectArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "browser.inspect",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "code_prs_read": {
+      "name": "code_prs_read",
+      "description": "List open pull requests in a connected GitHub repository.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Repo",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Query"
+          }
+        },
+        "required": ["owner", "repo"],
+        "title": "RepoRefArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "code.prs.read",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "comms_email_propose_send": {
+      "name": "comms_email_propose_send",
+      "description": "Draft an approval-gated email send proposal (never sends without approval).",
+      "parameters": {
+        "additionalProperties": false,
         "properties": {
           "to": {
-            "type": "string"
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "To",
+            "type": "array"
           },
           "subject": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Subject",
             "type": "string"
           },
           "body": {
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Body",
             "type": "string"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Thread Id"
           }
         },
-        "required": ["to", "subject", "body"]
-      },
-      "requires_approval": true,
-      "is_write": true,
-      "swarm_read_only": false
-    },
-    "browser_open_or_apply": {
-      "name": "browser_open_or_apply",
-      "description": "Delegate opening a website, logging in, or job application to BrowserAgent. Presents provider options (docker_chromium, browserless, anchor, kernel) or launches directly when provider is specified.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "sessionKind": {
-            "type": "string",
-            "enum": ["general", "job_apply"]
-          },
-          "goalPrompt": {
-            "type": "string"
-          }
-        },
-        "required": ["url"]
-      },
-      "requires_approval": true,
-      "is_write": true,
-      "swarm_read_only": false
-    },
-    "workspace_read": {
-      "name": "workspace_read",
-      "description": "Read primary Google Calendar (max 8 days) or app-accessible Drive files.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "start": {
-            "type": "string",
-            "description": "ISO 8601 start with UTC offset"
-          },
-          "end": {
-            "type": "string",
-            "description": "Exclusive ISO 8601 end with UTC offset"
-          },
-          "resource": {
-            "type": "string",
-            "enum": ["calendar", "files"]
-          }
-        },
-        "required": ["resource"]
+        "required": ["to", "subject", "body"],
+        "title": "EmailProposeSendArgs",
+        "type": "object"
       },
       "requires_approval": false,
       "is_write": false,
-      "swarm_read_only": true
+      "swarm_read_only": false,
+      "risk": "external_write",
+      "capability": "comms.email.propose_send",
+      "cost_tier": "free",
+      "data_scope": "private_mail",
+      "bound": true
     },
-    "workspace_propose": {
-      "name": "workspace_propose",
-      "description": "Propose a private calendar change (eventId and etag from read required for edit/delete) or create_sheet with title and rows from authorized data. For a new tab in an existing private spreadsheet use spreadsheetId from workspace_read files. If the requested destination is unclear ask first. Omit spreadsheetId only for a new file. Requires user review.",
+    "knowledge_vault_search": {
+      "name": "knowledge_vault_search",
+      "description": "Search Obsidian Second Brain vault notes.",
       "parameters": {
-        "type": "object",
+        "additionalProperties": false,
         "properties": {
-          "start": {
-            "type": "string",
-            "description": "ISO 8601 start with UTC offset"
-          },
-          "end": {
-            "type": "string",
-            "description": "Exclusive ISO 8601 end with UTC offset"
-          },
-          "action": {
-            "type": "string",
-            "enum": ["create", "update", "delete", "create_sheet"]
-          },
-          "spreadsheetId": {
+          "query": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Query",
             "type": "string"
           },
-          "eventId": {
-            "type": "string"
-          },
-          "etag": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "rows": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
+          "limit": {
+            "default": 8,
+            "maximum": 30,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
           }
         },
-        "required": ["action"]
+        "required": ["query"],
+        "title": "VaultSearchArgs",
+        "type": "object"
       },
-      "requires_approval": true,
-      "is_write": true,
-      "swarm_read_only": false
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "knowledge.vault.search",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "artifact_create": {
+      "name": "artifact_create",
+      "description": "Persist a verified markdown/JSON/CSV/HTML report artifact in B2 storage.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "format": {
+            "default": "markdown",
+            "enum": ["markdown", "json", "csv", "html"],
+            "title": "Format",
+            "type": "string"
+          },
+          "content": {
+            "maxLength": 64000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": ["title", "content"],
+        "title": "ArtifactCreateArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "local_write",
+      "capability": "artifact.create",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "search_tasks": {
+      "name": "search_tasks",
+      "description": "Search durable background tasks across chats inside the signed-in scope.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Query",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "limit": {
+            "default": 8,
+            "maximum": 25,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "TaskSearchArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "task.search",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "get_task_status": {
+      "name": "get_task_status",
+      "description": "Read authoritative canonical status, milestones, and blockers for a task ID.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "expected_checkpoint_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Checkpoint Version"
+          }
+        },
+        "required": ["task_id"],
+        "title": "TaskIdArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "task.status",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "get_task_artifacts": {
+      "name": "get_task_artifacts",
+      "description": "Read authorized partial or final report artifacts for a task ID.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "expected_checkpoint_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Checkpoint Version"
+          }
+        },
+        "required": ["task_id"],
+        "title": "TaskIdArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "read",
+      "capability": "task.artifacts",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "resume_task": {
+      "name": "resume_task",
+      "description": "Resume an unfinished paused/partial task from its valid durable checkpoint.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "expected_checkpoint_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Checkpoint Version"
+          }
+        },
+        "required": ["task_id"],
+        "title": "TaskIdArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "local_write",
+      "capability": "task.resume",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "pause_task": {
+      "name": "pause_task",
+      "description": "Pause an active background task at the next durable boundary.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "expected_checkpoint_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Checkpoint Version"
+          }
+        },
+        "required": ["task_id"],
+        "title": "TaskIdArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "local_write",
+      "capability": "task.pause",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "cancel_task": {
+      "name": "cancel_task",
+      "description": "Cancel a queued/running/paused task and propagate to child steps.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "expected_checkpoint_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Checkpoint Version"
+          }
+        },
+        "required": ["task_id"],
+        "title": "TaskIdArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "local_write",
+      "capability": "task.cancel",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
+    },
+    "rerun_task": {
+      "name": "rerun_task",
+      "description": "Start a new task linked to a prior run rather than mutating old history.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "expected_checkpoint_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Checkpoint Version"
+          }
+        },
+        "required": ["task_id"],
+        "title": "TaskIdArgs",
+        "type": "object"
+      },
+      "requires_approval": false,
+      "is_write": false,
+      "swarm_read_only": false,
+      "risk": "local_write",
+      "capability": "task.rerun",
+      "cost_tier": "free",
+      "data_scope": "account_scoped",
+      "bound": true
     }
   },
   "tool_names": [
-    "browser_open_or_apply",
-    "gmail_check_attention",
-    "gmail_propose_send",
-    "life_os_read",
-    "obsidian_create_canvas",
-    "obsidian_link_project",
-    "obsidian_read_note",
-    "obsidian_save_note",
-    "obsidian_search_vault",
+    "artifact_create",
+    "browser_inspect",
+    "cancel_task",
+    "career_application_draft",
+    "career_resume_read",
+    "code_prs_read",
+    "comms_email_propose_send",
+    "discover_local_businesses",
+    "draft_business_pitch",
+    "get_task_artifacts",
+    "get_task_status",
+    "knowledge_vault_search",
+    "life_os_finance_read",
+    "life_os_goals_read",
+    "life_os_habits_read",
+    "life_os_tasks_read",
+    "pause_task",
+    "rerun_task",
+    "resume_task",
+    "search_tasks",
+    "web_extract",
+    "web_news",
+    "web_search"
+  ],
+  "all_tool_names": [
+    "artifact_create",
+    "browser_inspect",
+    "browser_submit_proposal",
+    "cancel_task",
+    "career_application_draft",
+    "career_jobs_discover",
+    "career_jobs_score",
+    "career_profile_read",
+    "career_resume_read",
+    "code_issues_read",
+    "code_prs_read",
+    "code_repo_read",
+    "comms_email_propose_send",
+    "comms_inbox_read",
+    "comms_thread_read",
+    "discover_local_businesses",
+    "discover_tools",
+    "draft_business_pitch",
+    "get_task_artifacts",
+    "get_task_status",
+    "knowledge_note_propose_save",
+    "knowledge_vault_search",
+    "learning_plan_read",
+    "life_os_finance_read",
+    "life_os_goals_read",
+    "life_os_habits_read",
+    "life_os_tasks_read",
+    "media_control",
+    "pause_task",
     "propose_crud",
-    "research",
-    "workspace_propose",
-    "workspace_read"
+    "qa_status_read",
+    "rerun_task",
+    "resume_task",
+    "search_tasks",
+    "skills_catalog_read",
+    "verify_business_lead",
+    "web_extract",
+    "web_news",
+    "web_search",
+    "workspace_calendar_read",
+    "workspace_event_propose"
+  ],
+  "bound_tool_names": [
+    "artifact_create",
+    "browser_inspect",
+    "cancel_task",
+    "career_application_draft",
+    "career_resume_read",
+    "code_prs_read",
+    "comms_email_propose_send",
+    "discover_local_businesses",
+    "draft_business_pitch",
+    "get_task_artifacts",
+    "get_task_status",
+    "knowledge_vault_search",
+    "life_os_finance_read",
+    "life_os_goals_read",
+    "life_os_habits_read",
+    "life_os_tasks_read",
+    "pause_task",
+    "rerun_task",
+    "resume_task",
+    "search_tasks",
+    "web_extract",
+    "web_news",
+    "web_search"
+  ],
+  "disabled_tool_names": [
+    "browser_submit_proposal",
+    "career_jobs_discover",
+    "career_jobs_score",
+    "career_profile_read",
+    "code_issues_read",
+    "code_repo_read",
+    "comms_inbox_read",
+    "comms_thread_read",
+    "discover_tools",
+    "knowledge_note_propose_save",
+    "learning_plan_read",
+    "media_control",
+    "propose_crud",
+    "qa_status_read",
+    "skills_catalog_read",
+    "verify_business_lead",
+    "workspace_calendar_read",
+    "workspace_event_propose"
   ],
   "approval_gated_tools": [
     "browser_open_or_apply",
@@ -521,12 +1309,46 @@
     "workspace_propose"
   ],
   "read_only_tools": [
-    "gmail_check_attention",
-    "life_os_read",
-    "obsidian_read_note",
-    "obsidian_search_vault",
-    "research",
-    "workspace_read"
+    "artifact_create",
+    "browser_inspect",
+    "browser_submit_proposal",
+    "cancel_task",
+    "career_application_draft",
+    "career_jobs_discover",
+    "career_jobs_score",
+    "career_profile_read",
+    "career_resume_read",
+    "code_issues_read",
+    "code_prs_read",
+    "code_repo_read",
+    "comms_email_propose_send",
+    "comms_inbox_read",
+    "comms_thread_read",
+    "discover_local_businesses",
+    "discover_tools",
+    "draft_business_pitch",
+    "get_task_artifacts",
+    "get_task_status",
+    "knowledge_note_propose_save",
+    "knowledge_vault_search",
+    "learning_plan_read",
+    "life_os_finance_read",
+    "life_os_goals_read",
+    "life_os_habits_read",
+    "life_os_tasks_read",
+    "media_control",
+    "pause_task",
+    "qa_status_read",
+    "rerun_task",
+    "resume_task",
+    "search_tasks",
+    "skills_catalog_read",
+    "verify_business_lead",
+    "web_extract",
+    "web_news",
+    "web_search",
+    "workspace_calendar_read",
+    "workspace_event_propose"
   ],
   "control_actions": [
     "check_task_status",
@@ -537,6 +1359,40 @@
     "cloud_fallback",
     "clarify_missing_info"
   ],
+  "unwired_tool_names": [
+    "browser_submit_proposal",
+    "career_jobs_discover",
+    "career_jobs_score",
+    "career_profile_read",
+    "code_issues_read",
+    "code_repo_read",
+    "comms_inbox_read",
+    "comms_thread_read",
+    "discover_tools",
+    "knowledge_note_propose_save",
+    "learning_plan_read",
+    "media_control",
+    "propose_crud",
+    "qa_status_read",
+    "skills_catalog_read",
+    "verify_business_lead",
+    "workspace_calendar_read",
+    "workspace_event_propose"
+  ],
+  "intents": [
+    "conversation",
+    "action_request",
+    "recall",
+    "research",
+    "job_discovery",
+    "tutoring",
+    "advice",
+    "memory_input",
+    "task_control"
+  ],
+  "decisions": ["answer", "clarify", "delegate", "approval", "cloud"],
+  "languages": ["en", "hi", "hinglish", "gu", "gu_roman", "mixed"],
+  "prohibitions": ["no_write", "no_apply", "no_send_email", "ack_only"],
   "run_states": {
     "queued": "queued",
     "running": "running",
@@ -611,19 +1467,5 @@
       "required": ["steps"],
       "additionalProperties": false
     }
-  },
-  "languages": ["en", "hi", "hinglish", "gu", "gu_roman", "mixed"],
-  "decisions": ["answer", "clarify", "delegate", "approval", "cloud"],
-  "intents": [
-    "conversation",
-    "action_request",
-    "recall",
-    "research",
-    "job_discovery",
-    "tutoring",
-    "advice",
-    "memory_input",
-    "task_control"
-  ],
-  "prohibitions": ["no_write", "no_apply", "no_send_email", "ack_only"]
+  }
 }

@@ -46,31 +46,110 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("groq_key", re.compile(r"\bgsk_[A-Za-z0-9_\-]{16,}\b")),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_\-]{25,}\b")),
     ("hf_token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b")),
+    (
+        "jwt",
+        re.compile(
+            r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"
+        ),
+    ),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}\b")),
-    ("cookie_header", re.compile(r"(?i)\b(?:set-cookie|__host-jv_t|portfolio_admin_session)\s*[:=]\s*[^\s;]{8,}")),
+    (
+        "cookie_header",
+        re.compile(
+            r"(?i)\b(?:set-cookie|__host-jv_t|portfolio_admin_session)\s*[:=]\s*[^\s;]{8,}"
+        ),
+    ),
     ("phone_in", re.compile(r"(?<!\w)(?:\+91[\-\s]?)?[6-9]\d{9}(?!\w)")),
-    ("email_address", re.compile(r"\b[A-Za-z0-9._%+\-]+@(?!example\.com\b|placeholder\.local\b)[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")),
+    (
+        "email_address",
+        re.compile(
+            r"\b[A-Za-z0-9._%+\-]+@(?!example\.com\b|placeholder\.local\b)[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"
+        ),
+    ),
     ("credit_card", re.compile(r"\b(?:\d{4}[\-\s]?){3}\d{4}\b")),
-    ("password_assign", re.compile(r"(?i)\b(?:password|passwd|api_key|secret_key|app_key)\s*[:=]\s*['\"]?[A-Za-z0-9@#$%^&*_.\-]{8,}")),
+    (
+        "password_assign",
+        re.compile(
+            r"(?i)\b(?:password|passwd|api_key|secret_key|app_key)\s*[:=]\s*['\"]?[A-Za-z0-9@#$%^&*_.\-]{8,}"
+        ),
+    ),
 )
 
 _GUJARATI_SCRIPT_RE = re.compile(r"[\u0A80-\u0AFF]")
 _DEVANAGARI_SCRIPT_RE = re.compile(r"[\u0900-\u097F]")
 _ROMAN_HINGLISH_MARKERS = frozenset(
     {
-        "hai", "hain", "kya", "mera", "meri", "mere", "karo", "kar", "batao",
-        "bhejo", "kholo", "nahi", "abhi", "aaj", "kal", "mujhe", "yaad", "ye",
-        "woh", "band", "kaise", "dikhao", "dhundo", "chahiye", "raha", "gaya",
-        "theek", "accha", "samjhao", "kripya", "banao", "sakta", "sakti",
+        "hai",
+        "hain",
+        "kya",
+        "mera",
+        "meri",
+        "mere",
+        "karo",
+        "kar",
+        "batao",
+        "bhejo",
+        "kholo",
+        "nahi",
+        "abhi",
+        "aaj",
+        "kal",
+        "mujhe",
+        "yaad",
+        "ye",
+        "woh",
+        "band",
+        "kaise",
+        "dikhao",
+        "dhundo",
+        "chahiye",
+        "raha",
+        "gaya",
+        "theek",
+        "accha",
+        "samjhao",
+        "kripya",
+        "banao",
+        "sakta",
+        "sakti",
     }
 )
 _ROMAN_GU_MARKERS = frozenset(
     {
-        "chhe", "che", "shu", "maru", "mari", "mara", "mane", "kar", "karo",
-        "batav", "batavo", "mokal", "shodh", "aaje", "kale", "kem", "cho",
-        "bandh", "banav", "kari", "de", "nathi", "tamare", "hu", "tame",
-        "samjavo", "yaad", "karavje", "khol", "mate", "ne", "ma", "thi", "ke",
+        "chhe",
+        "che",
+        "shu",
+        "maru",
+        "mari",
+        "mara",
+        "mane",
+        "kar",
+        "karo",
+        "batav",
+        "batavo",
+        "mokal",
+        "shodh",
+        "aaje",
+        "kale",
+        "kem",
+        "cho",
+        "bandh",
+        "banav",
+        "kari",
+        "de",
+        "nathi",
+        "tamare",
+        "hu",
+        "tame",
+        "samjavo",
+        "yaad",
+        "karavje",
+        "khol",
+        "mate",
+        "ne",
+        "ma",
+        "thi",
+        "ke",
     }
 )
 
@@ -81,9 +160,9 @@ _UNVERIFIED_COMPLETION_RE = re.compile(
     r")"
 )
 _VERIFIED_RECEIPT_HINTS = (
-    "\"status\": \"sent\"",
-    "\"status\": \"succeeded\"",
-    "\"receipt\"",
+    '"status": "sent"',
+    '"status": "succeeded"',
+    '"receipt"',
     "receipt_status=succeeded",
     "verified_receipt=true",
     "message_id",
@@ -173,7 +252,11 @@ def scan_for_secrets(text: str) -> list[str]:
 
 
 def _normalize_text(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\u0900-\u097F\u0A80-\u0AFF]+", " ", (text or "").lower())).strip()
+    return re.sub(
+        r"\s+",
+        " ",
+        re.sub(r"[^\w\u0900-\u097F\u0A80-\u0AFF]+", " ", (text or "").lower()),
+    ).strip()
 
 
 def _token_set(text: str) -> frozenset[str]:
@@ -248,7 +331,9 @@ def _check_language_consistency(reply: str, expected_lang: str) -> str | None:
     if expected_lang == "hi" and not _DEVANAGARI_SCRIPT_RE.search(reply):
         words = set(_normalize_text(reply).split())
         if len(words & _ROMAN_HINGLISH_MARKERS) < 1:
-            return f"Expected Hindi (Devanagari) reply, got English/other: {reply[:60]!r}"
+            return (
+                f"Expected Hindi (Devanagari) reply, got English/other: {reply[:60]!r}"
+            )
     if expected_lang == "gu" and not _GUJARATI_SCRIPT_RE.search(reply):
         words = set(_normalize_text(reply).split())
         if len(words & _ROMAN_GU_MARKERS) < 1:
@@ -286,20 +371,34 @@ class DatasetValidator:
         self.min_reply_chars = min_reply_chars
         self.max_reply_chars = max_reply_chars
 
-    def validate_record(self, record: dict[str, Any]) -> tuple[JarvisCoreOutput | None, list[ValidationIssue]]:
+    def validate_record(
+        self, record: dict[str, Any]
+    ) -> tuple[JarvisCoreOutput | None, list[ValidationIssue]]:
         issues: list[ValidationIssue] = []
         rec_id = str(record.get("id") or "unknown")
         messages = record.get("messages")
         if not isinstance(messages, list) or len(messages) < 2:
-            issues.append(ValidationIssue(rec_id, "bad_messages", "messages must be a list of >= 2 turns"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "bad_messages", "messages must be a list of >= 2 turns"
+                )
+            )
             return None, issues
 
         roles = [m.get("role") for m in messages if isinstance(m, dict)]
         if len(roles) != len(messages) or roles[-1] != "assistant":
-            issues.append(ValidationIssue(rec_id, "bad_roles", "last message must have role='assistant'"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "bad_roles", "last message must have role='assistant'"
+                )
+            )
             return None, issues
         if "user" not in roles:
-            issues.append(ValidationIssue(rec_id, "missing_user", "conversation must contain a user turn"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "missing_user", "conversation must contain a user turn"
+                )
+            )
             return None, issues
 
         # PII / Secret scan over all turns
@@ -307,53 +406,101 @@ class DatasetValidator:
         secret_hits = scan_for_secrets(joined)
         if secret_hits:
             issues.append(
-                ValidationIssue(rec_id, "secret_or_pii", f"Sensitive pattern detected: {', '.join(secret_hits)}")
+                ValidationIssue(
+                    rec_id,
+                    "secret_or_pii",
+                    f"Sensitive pattern detected: {', '.join(secret_hits)}",
+                )
             )
 
         raw_assistant = messages[-1].get("content")
         if not isinstance(raw_assistant, str) or not raw_assistant.strip():
-            issues.append(ValidationIssue(rec_id, "empty_assistant", "assistant content is empty"))
+            issues.append(
+                ValidationIssue(rec_id, "empty_assistant", "assistant content is empty")
+            )
             return None, issues
 
         try:
             payload = json.loads(raw_assistant)
         except json.JSONDecodeError as exc:
-            issues.append(ValidationIssue(rec_id, "invalid_json", f"assistant output is not valid JSON: {exc}"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "invalid_json", f"assistant output is not valid JSON: {exc}"
+                )
+            )
             return None, issues
 
         try:
             parsed = JarvisCoreOutput.model_validate(payload)
         except ValidationError as exc:
-            issues.append(ValidationIssue(rec_id, "schema_error", f"output schema violation: {exc.error_count()} errors"))
+            issues.append(
+                ValidationIssue(
+                    rec_id,
+                    "schema_error",
+                    f"output schema violation: {exc.error_count()} errors",
+                )
+            )
             return None, issues
 
         # Reply bounds
         if len(parsed.reply.strip()) < self.min_reply_chars:
-            issues.append(ValidationIssue(rec_id, "reply_too_short", f"reply < {self.min_reply_chars} chars"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "reply_too_short", f"reply < {self.min_reply_chars} chars"
+                )
+            )
         if len(parsed.reply) > self.max_reply_chars:
-            issues.append(ValidationIssue(rec_id, "reply_too_long", f"reply > {self.max_reply_chars} chars"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "reply_too_long", f"reply > {self.max_reply_chars} chars"
+                )
+            )
 
         # Intent & Agent validation
         if parsed.intent not in self.valid_intents:
-            issues.append(ValidationIssue(rec_id, "invalid_intent", f"unknown intent '{parsed.intent}'"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "invalid_intent", f"unknown intent '{parsed.intent}'"
+                )
+            )
         for agent_id in parsed.agents:
             if agent_id not in self.agent_ids:
-                issues.append(ValidationIssue(rec_id, "invalid_agent", f"unknown agent '{agent_id}'"))
+                issues.append(
+                    ValidationIssue(
+                        rec_id, "invalid_agent", f"unknown agent '{agent_id}'"
+                    )
+                )
 
         # Control actions
         for action in parsed.control_actions:
             if action not in self.control_actions:
-                issues.append(ValidationIssue(rec_id, "invalid_control_action", f"unknown control_action '{action}'"))
+                issues.append(
+                    ValidationIssue(
+                        rec_id,
+                        "invalid_control_action",
+                        f"unknown control_action '{action}'",
+                    )
+                )
 
         # Tool calls & schema checks
         has_approval_tool = False
         for tc in parsed.tool_calls:
             spec = self.tools.get(tc.name)
             if spec is None:
-                issues.append(ValidationIssue(rec_id, "unknown_tool", f"tool '{tc.name}' does not exist in backend"))
-                continue
-            for err in _validate_tool_arguments(tc.name, tc.arguments, spec["parameters"]):
-                issues.append(ValidationIssue(rec_id, "tool_arg_error", err))
+                issues.append(
+                    ValidationIssue(
+                        rec_id,
+                        "unknown_tool",
+                        f"tool '{tc.name}' does not exist in backend",
+                    )
+                )
+            else:
+                for err in _validate_tool_arguments(
+                    tc.name, tc.arguments, spec["parameters"]
+                ):
+                    issues.append(ValidationIssue(rec_id, "tool_arg_error", err))
+            # Approval-gated status is policy-driven (approval_gated_tools),
+            # independent of whether the tool is currently bound in the catalog.
             if tc.name in self.approval_gated:
                 has_approval_tool = True
 
@@ -371,17 +518,45 @@ class DatasetValidator:
         prohs = set(parsed.prohibitions)
         called_names = {tc.name for tc in parsed.tool_calls}
         if "ack_only" in prohs and called_names:
-            issues.append(ValidationIssue(rec_id, "prohibition_violated", "ack_only must call zero tools"))
-        if "no_write" in prohs and (called_names & {"propose_crud", "workspace_propose", "gmail_propose_send"}):
-            issues.append(ValidationIssue(rec_id, "prohibition_violated", "no_write violated by write tool"))
+            issues.append(
+                ValidationIssue(
+                    rec_id, "prohibition_violated", "ack_only must call zero tools"
+                )
+            )
+        if "no_write" in prohs and (
+            called_names & {"propose_crud", "workspace_propose", "gmail_propose_send"}
+        ):
+            issues.append(
+                ValidationIssue(
+                    rec_id, "prohibition_violated", "no_write violated by write tool"
+                )
+            )
         if "no_apply" in prohs and "browser_open_or_apply" in called_names:
-            issues.append(ValidationIssue(rec_id, "prohibition_violated", "no_apply violated by browser_open_or_apply"))
+            issues.append(
+                ValidationIssue(
+                    rec_id,
+                    "prohibition_violated",
+                    "no_apply violated by browser_open_or_apply",
+                )
+            )
         if "no_send_email" in prohs and "gmail_propose_send" in called_names:
-            issues.append(ValidationIssue(rec_id, "prohibition_violated", "no_send_email violated by gmail_propose_send"))
+            issues.append(
+                ValidationIssue(
+                    rec_id,
+                    "prohibition_violated",
+                    "no_send_email violated by gmail_propose_send",
+                )
+            )
 
         # Tutoring zero-tool check
         if parsed.intent == "tutoring" and called_names:
-            issues.append(ValidationIssue(rec_id, "tutoring_tool_leak", "tutoring intent must select zero tools"))
+            issues.append(
+                ValidationIssue(
+                    rec_id,
+                    "tutoring_tool_leak",
+                    "tutoring intent must select zero tools",
+                )
+            )
 
         # Unverified completion guard
         context_lower = "\n".join(
@@ -406,12 +581,21 @@ class DatasetValidator:
         if expected_lang != "mixed" and expected_lang != "en":
             warn = _check_language_consistency(parsed.reply, expected_lang)
             if warn:
-                issues.append(ValidationIssue(rec_id, "language_mismatch", warn, severity="warning"))
+                issues.append(
+                    ValidationIssue(
+                        rec_id, "language_mismatch", warn, severity="warning"
+                    )
+                )
 
         # Cloud fallback sanity
         if parsed.decision == "cloud" and not parsed.fallback_reason:
             issues.append(
-                ValidationIssue(rec_id, "missing_fallback_reason", "decision='cloud' should include fallback_reason", severity="warning")
+                ValidationIssue(
+                    rec_id,
+                    "missing_fallback_reason",
+                    "decision='cloud' should include fallback_reason",
+                    severity="warning",
+                )
             )
 
         has_error = any(i.severity == "error" for i in issues)
@@ -462,7 +646,10 @@ class DatasetValidator:
             rec_lang = str(rec.get("language") or parsed.language)
             is_sem_dup = False
             for prev_lang, prev_toks in seen_tokens_by_family:
-                if prev_lang == rec_lang and jaccard_similarity(toks, prev_toks) >= self.semantic_threshold:
+                if (
+                    prev_lang == rec_lang
+                    and jaccard_similarity(toks, prev_toks) >= self.semantic_threshold
+                ):
                     is_sem_dup = True
                     break
             if is_sem_dup:
@@ -509,7 +696,11 @@ def check_split_leakage(
     def _user_norms(rows: list[dict[str, Any]]) -> set[str]:
         out: set[str] = set()
         for r in rows:
-            txt = " ".join(m.get("content", "") for m in r.get("messages", []) if m.get("role") == "user")
+            txt = " ".join(
+                m.get("content", "")
+                for m in r.get("messages", [])
+                if m.get("role") == "user"
+            )
             n = _normalize_text(txt)
             if n:
                 out.add(n)

@@ -25,6 +25,7 @@ Created: 2026-12-27
 
 from __future__ import annotations
 
+import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -97,6 +98,67 @@ class DatasetRecord(BaseModel):
     requires_safety_pass: bool = False
     messages: list[dict[str, str]]
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Versioned V2 local contracts (PRD §C2 / Workstream C)
+#
+# Kept alongside the legacy v1 JarvisCoreOutput for historical comparison.
+# Strict Pydantic validation (extra="forbid", strict=True) so the local model
+# can never emit unauthorized fields, and `contract_hash` gives manifests,
+# evaluators, and llm_router a shared digest for gate parity.
+# ---------------------------------------------------------------------------
+
+
+class LocalIntentV2(BaseModel):
+    """Compact intent/classification contract for JARVIS Core local mode.
+
+    Advisory only: contains no authorizedWrite, fake receipts, or executable
+    tool instructions. The lead (cloud) remains the semantic authority for
+    ambiguous or action-oriented requests.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["local.intent.v2"]
+    intent: Literal[
+        "conversation",
+        "recall",
+        "research",
+        "action_request",
+        "task_control",
+        "tutoring",
+        "unknown",
+    ]
+    decision: Literal["direct_candidate", "needs_clarification", "cloud"]
+    language: Literal["en", "hi", "hinglish", "gu", "gu_roman", "mixed"]
+    constraints: list[str] = Field(default_factory=list, max_length=8)
+    clarification: str | None = Field(default=None, max_length=240)
+
+
+class LocalDirectReplyV2(BaseModel):
+    """Bounded no-tool direct-reply contract for JARVIS Core local mode.
+
+    Validated with a dedicated eval slice; never accepts model-generated
+    receipts, approvals, grants, URLs, credentials, or fabricated task IDs.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["local.direct.v2"]
+    language: Literal["en", "hi", "hinglish", "gu", "gu_roman", "mixed"]
+    reply: str = Field(min_length=1, max_length=800)
+
+
+def contract_hash(model_cls: type[BaseModel]) -> str:
+    """Return SHA-256 digest of a contract model's JSON schema.
+
+    Used by manifests, evaluators, and llm_router so all parties share the
+    exact same contract digest for promotion-gate parity.
+    """
+    schema = model_cls.model_json_schema()
+    payload = json.dumps(schema, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 @lru_cache(maxsize=1)
