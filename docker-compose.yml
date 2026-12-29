@@ -101,6 +101,8 @@ services:
     volumes:
       - ./data/test-window:/run/jarvis-test:ro
       - ./data/obsidian-vault:/vault
+      # The release deployer writes a qualified manifest atomically. Weights are not mounted here.
+      - ./data/models/runtime:/run/jarvis-models:ro
     networks:
       - jarvis-network
     logging: *default-logging
@@ -157,6 +159,8 @@ services:
       OBSCURA_CDP_TOKEN: ${OBSCURA_CDP_TOKEN:-}
     volumes:
       - ./data/obsidian-vault:/vault
+      # The release deployer writes a qualified manifest atomically. Weights are not mounted here.
+      - ./data/models/runtime:/run/jarvis-models:ro
     networks:
       - jarvis-network
     logging: *default-logging

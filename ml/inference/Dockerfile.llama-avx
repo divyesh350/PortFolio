@@ -4,6 +4,7 @@
 FROM debian:bookworm-slim AS builder
 
 ARG LLAMA_CPP_REF=b5554
+ARG LLAMA_CPP_COMMIT=3600cc2886956fc0a07ef6ad2f4128ccfdbc8c6f
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -14,7 +15,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /src
 # Pin verified llama.cpp revision and fail loudly if unavailable (no floating main fallback).
-RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp.git .
+RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp.git . \
+    && test "$(git rev-parse HEAD)" = "${LLAMA_CPP_COMMIT}"
 
 # Strictly AVX-only: disable native host detection, AVX2, AVX-512, FMA, and F16C
 # so the image never emits illegal-instruction crashes on Xeon E5-2665.
@@ -52,7 +54,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 ENTRYPOINT ["/usr/local/bin/llama-server"]
 CMD [ \
-  "--model", "/models/JARVIS-Core-v1-Q4_K_M.gguf", \
+  "--model", "/models/runtime/disabled.gguf", \
   "--host", "0.0.0.0", \
   "--port", "8080", \
   "--ctx-size", "2048", \
@@ -62,5 +64,5 @@ CMD [ \
   "--batch-size", "256", \
   "--ubatch-size", "128", \
   "--no-webui", \
-  "--reasoning-budget", "0" \
+  "--jinja" \
 ]

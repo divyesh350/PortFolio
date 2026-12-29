@@ -32,9 +32,9 @@ services:
       - "8080"
     command:
       - "--model"
-      - "/models/${JARVIS_LOCAL_MODEL_FILE:-JARVIS-Core-v1-Q4_K_M.gguf}"
+      - "/models/${JARVIS_LOCAL_MODEL_FILE:-runtime/disabled.gguf}"
       - "--alias"
-      - "${JARVIS_LOCAL_MODEL_ID:-jarvis-core-v1}"
+      - "${JARVIS_LOCAL_MODEL_ID:-jarvis-core-unqualified}"
       - "--host"
       - "0.0.0.0"
       - "--port"
@@ -52,8 +52,7 @@ services:
       - "--ubatch-size"
       - "128"
       - "--no-webui"
-      - "--reasoning-budget"
-      - "0"
+      - "--jinja"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
       interval: 30s

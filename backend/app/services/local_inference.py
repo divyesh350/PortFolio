@@ -604,6 +604,15 @@ async def invoke_local_chat(
         )
         if not ok:
             return None
+        if profile.startswith("v2_") and (
+            _manifest is None
+            or contract_model is None
+            or not expected_schema_hash
+            or not expected_catalog_hash
+            or model_id != _manifest.model_id
+            or redis_client is None
+        ):
+            return None
     if redis_client is not None and await is_breaker_open(redis_client):
         return None
 

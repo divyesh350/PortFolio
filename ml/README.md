@@ -1,5 +1,7 @@
 # JARVIS Core (`ml/`)
 
+**New recommended path:** [JARVIS Core V2 training and smart deployment](v2/README.md), [reusable T4 notebook](notebooks/train_jarvis_core_v2.ipynb), and [seed dataset](datasets/v2/jarvis-core-v2-dataset-20261229T123000Z.zip). The v1 documentation below is retained for historical compatibility; v1 is not currently qualified for production routing.
+
 Production-oriented training, evaluation, quantization, registry, and CPU inference pipeline for **JARVIS Core** (`Qwen/Qwen3-1.7B` QLoRA → `JARVIS-Core-v1-Q4_K_M.gguf`).
 
 ## Quick Structure

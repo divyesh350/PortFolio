@@ -54,7 +54,23 @@ async def direct_turn(
 
     async def decide(state):
         await check_cancel()
-        answer = await generate(db, redis, **options, free_only=True)
+        # A certified, no-context, no-tool V2 profile may answer a narrow
+        # allowlist. Generic model routing never gets this certificate.
+        from app.services.local_v2_serving import try_local_direct
+
+        try:
+            answer = await try_local_direct(
+                redis,
+                text=text,
+                bucket=f"{scope.tenant_id}:{session_id or run_id}",
+                options=options,
+            )
+        except Exception:
+            # Local availability, validation or transport failures never stop
+            # the existing cloud conversation. Cancellation is not swallowed.
+            answer = None
+        if answer is None:
+            answer = await generate(db, redis, **options, free_only=True)
         await check_cancel()
         metadata.update(answer)
         if answer.get("tool_calls"):
