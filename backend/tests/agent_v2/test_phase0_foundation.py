@@ -21,8 +21,10 @@ from app.services.feature_flags import (
 )
 
 
-def test_phase0_flags_default_safe(monkeypatch: pytest.MonkeyPatch) -> None:
-    """All new rollout gates stay disabled by default."""
+def test_phase0_flags_default_canonical_with_explicit_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Canonical Agent-First V2 flags default ON while preserving explicit rollback values."""
     for name in (
         "JARVIS_CONTEXT_MANAGER_V2",
         "JARVIS_INTERPRETATION_REPAIR",
@@ -30,15 +32,24 @@ def test_phase0_flags_default_safe(monkeypatch: pytest.MonkeyPatch) -> None:
         "JARVIS_DYNAMIC_MCP_ENABLED",
     ):
         monkeypatch.delenv(name, raising=False)
-    assert context_manager_v2_enabled() is False
+    assert context_manager_v2_enabled() is True
     assert interpretation_repair_enabled() is False
-    assert dynamic_catalog_mode() == "off"
+    assert dynamic_catalog_mode() == "on"
+    assert dynamic_mcp_enabled() is True
+
+    # Explicit rollback overrides remain honored.
+    monkeypatch.setenv("JARVIS_CONTEXT_MANAGER_V2", "false")
+    monkeypatch.setenv("JARVIS_DYNAMIC_CATALOG_MODE", "shadow")
+    monkeypatch.setenv("JARVIS_DYNAMIC_MCP_ENABLED", "false")
+    assert context_manager_v2_enabled() is False
+    assert dynamic_catalog_mode() == "shadow"
     assert dynamic_mcp_enabled() is False
 
-    monkeypatch.setenv("JARVIS_DYNAMIC_CATALOG_MODE", "shadow")
-    assert dynamic_catalog_mode() == "shadow"
-    monkeypatch.setenv("JARVIS_DYNAMIC_CATALOG_MODE", "bogus")
+    monkeypatch.setenv("JARVIS_DYNAMIC_CATALOG_MODE", "off")
     assert dynamic_catalog_mode() == "off"
+    # Invalid values must never silently fall back to legacy orchestration.
+    monkeypatch.setenv("JARVIS_DYNAMIC_CATALOG_MODE", "bogus")
+    assert dynamic_catalog_mode() == "on"
 
 
 @pytest.mark.asyncio

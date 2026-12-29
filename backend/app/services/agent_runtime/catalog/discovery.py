@@ -75,9 +75,10 @@ class DiscoveryResult:
 
 
 def _tokenize(text: str) -> list[str]:
+    # Preserve Unicode scripts and combining marks (e.g. Gujarati/Devanagari matras).
     return [
         t
-        for t in re.findall(r"[a-z0-9._-]+", (text or "").lower())
+        for t in re.findall(r"[^\s,.;:!?()\"'<>]+", (text or "").lower())
         if len(t) > 1 and t not in _STOP_WORDS
     ]
 

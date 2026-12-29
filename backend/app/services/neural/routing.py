@@ -56,6 +56,10 @@ def classify_regions(prompt: str) -> list[str]:
     return hits[:4]
 
 
+# Legacy v1 tool declaration facade retained strictly for `JARVIS_AGENT_RUNTIME=v1` rollback
+# and `tests/test_fast_tool_calling.py`. `propose_crud` derives directly from canonical
+# `ProposeCrudArgs`. Retirement condition: remove once v1 rollback window closes and legacy
+# tool-name assertions migrate to `catalog/registry.py`.
 _TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "type": "function",

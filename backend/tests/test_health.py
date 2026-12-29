@@ -36,9 +36,9 @@ def test_health_endpoint_ok_and_degraded(monkeypatch: object) -> None:
         "target": "local",
         "redis": "connected",
         "agentRuntime": "v2",
-        "contextManagerV2": False,
-        "dynamicCatalogMode": "off",
-        "dynamicMcpEnabled": False,
+        "contextManagerV2": True,
+        "dynamicCatalogMode": "on",
+        "dynamicMcpEnabled": True,
         "checkpointerReady": False,
     }
 
