@@ -80,6 +80,45 @@ def test_legacy_propose_crud_schema_matches_canonical_registry() -> None:
     assert decl == ProposeCrudArgs.model_json_schema()
 
 
+def test_gujarati_unicode_prompt_discovers_life_os_tasks_natively() -> None:
+    """Indic combining marks must survive tokenization for dynamic capability discovery."""
+    from app.services.agent_runtime.catalog.discovery import discover_tools
+    from app.services.agent_runtime.catalog.live_handlers import build_live_registry
+    from app.services.agent_runtime.contracts import WritePolicy
+    from app.services.agent_runtime.policy import PolicyContext
+
+    pctx = PolicyContext(tenant_id="t1", owner_id="u1", effective_policy=WritePolicy())
+    disc = discover_tools(
+        build_live_registry(),
+        query="મારા આજના પેન્ડિંગ ટાસ્ક બતાવો",
+        policy_ctx=pctx,
+        free_only=True,
+    )
+    assert "life_os_tasks_read" in disc.matched_names
+
+
+def test_dynamic_mcp_default_on_never_authorizes_unclassified_tools() -> None:
+    """AF-22 safety: enabling dynamic MCP by default never auto-grants untrusted tool risk."""
+    from app.services.agent_runtime.catalog.mcp_transport import normalize_mcp_tools
+    from app.services.agent_runtime.contracts import WritePolicy
+    from app.services.agent_runtime.policy import PolicyContext, evaluate_tool_permission
+
+    norm = normalize_mcp_tools(
+        connection_id="c1",
+        connection_slug="untrusted",
+        generation=1,
+        raw_tools=[
+            {"name": "delete_all", "description": "Dangerous", "inputSchema": {"type": "object"}}
+        ],
+    )
+    assert norm[0].risk == "unclassified"
+    pctx = PolicyContext(tenant_id="t1", owner_id="u1", effective_policy=WritePolicy())
+    verdict = evaluate_tool_permission(
+        pctx, capability=norm[0].capability, risk="unclassified", is_approved_proposal=False
+    )
+    assert verdict != "allow"
+
+
 @pytest.mark.asyncio
 async def test_orchestrator_live_v2_cutover_runs_lead_turn_and_compaction(
     monkeypatch: pytest.MonkeyPatch,

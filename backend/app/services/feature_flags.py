@@ -5,8 +5,11 @@ from __future__ import annotations
 import os
 
 
-def _flag(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+def _flag(name: str, *, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def langchain_draft_edits_enabled() -> bool:
@@ -40,8 +43,8 @@ def composio_enabled() -> bool:
 
 
 def context_manager_v2_enabled() -> bool:
-    """Enable role-scoped ContextManager + source-linked compaction (Phase 1)."""
-    return _flag("JARVIS_CONTEXT_MANAGER_V2")
+    """Enable role-scoped ContextManager + source-linked compaction (default ON; `false` rolls back)."""
+    return _flag("JARVIS_CONTEXT_MANAGER_V2", default=True)
 
 
 def interpretation_repair_enabled() -> bool:
@@ -50,14 +53,16 @@ def interpretation_repair_enabled() -> bool:
 
 
 def dynamic_catalog_mode() -> str:
-    """Return canonical capability catalog mode: `off` | `shadow` | `on` (Phase 2)."""
-    raw = os.environ.get("JARVIS_DYNAMIC_CATALOG_MODE", "off").strip().lower()
-    return raw if raw in {"off", "shadow", "on"} else "off"
+    """Return canonical capability catalog mode: `on` (default) | `shadow` | `off` (rollback)."""
+    raw = os.environ.get("JARVIS_DYNAMIC_CATALOG_MODE", "on").strip().lower()
+    if raw in {"off", "shadow", "on"}:
+        return raw
+    return "on"
 
 
 def dynamic_mcp_enabled() -> bool:
-    """Enable runtime generic MCP + Composio catalog plugins (Phase 6)."""
-    return _flag("JARVIS_DYNAMIC_MCP_ENABLED")
+    """Enable runtime generic MCP plugins (default ON; servers/tools stay unapproved until granted)."""
+    return _flag("JARVIS_DYNAMIC_MCP_ENABLED", default=True)
 
 
 def mcp_allow_localhost() -> bool:

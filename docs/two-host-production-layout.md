@@ -58,3 +58,18 @@ Caddy (`infra/caddy/Caddyfile`) proxies `/api/*` and `/ws/*` to `api:8000` on bo
 ## Cloudflare Access (summary)
 
 Keep `/` and the public portfolio JSON (`/api/resume`, `/api/portfolio`, `/api/projects`, `/api/experience`, `/api/skills`) public on `divyesh`. Gate `/admin` and the JARVIS prefixes. `POST /api/telegram/webhook` stays reachable with the Telegram secret header. Details: [infra/cloudflare/setup.md](../infra/cloudflare/setup.md).
+
+## Canonical Agent-First Runtime Defaults & Rollback
+
+Both `api` and `worker` default to the LangGraph V2 agent-first runtime in `docker-compose.yml`, `.env.example`, `app/core/config.py`, and `app/services/feature_flags.py`:
+
+| Env variable                  | Default | Accepted values                                 | Rollback              |
+| ----------------------------- | ------- | ----------------------------------------------- | --------------------- |
+| `JARVIS_AGENT_RUNTIME`        | `v2`    | `v2` \| `v1`                                    | `v1`                  |
+| `JARVIS_CONTEXT_MANAGER_V2`   | `true`  | `true` \| `false`                               | `false`               |
+| `JARVIS_DYNAMIC_CATALOG_MODE` | `on`    | `on` \| `shadow` \| `off`                       | `shadow` or `off`     |
+| `JARVIS_DYNAMIC_MCP_ENABLED`  | `true`  | `true` \| `false`                               | `false`               |
+| `MCP_ALLOW_LOCALHOST`         | `false` | `false` \| `true` (CI/local only)               | Keep `false` in prod  |
+| `JARVIS_COMPOSIO_ENABLED`     | `false` | `false` \| `true` (requires `COMPOSIO_API_KEY`) | Keep `false` if unset |
+
+Enabling `JARVIS_DYNAMIC_MCP_ENABLED=true` never auto-authorizes servers or tools: `McpConnection` rows start empty, require explicit registration over HTTPS with DNS/SSRF blocking, isolate rows per `(tenantId, ownerId)` with `FORCE RLS`, and classify newly discovered tools as `unclassified` until explicitly granted.

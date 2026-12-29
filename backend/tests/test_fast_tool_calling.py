@@ -369,6 +369,8 @@ async def test_assistant_name_overrides_persona_config_in_system_prompt(
 async def test_parallel_read_tools_and_payload_projection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # This fixture asserts legacy v1 tool names (`life_os_read`, `gmail_check_attention`, `research`).
+    monkeypatch.setenv("JARVIS_DYNAMIC_CATALOG_MODE", "off")
     _patch_no_rag(monkeypatch)
     _patch_enqueue(monkeypatch)
     captured_calls: list[dict[str, Any]] = []

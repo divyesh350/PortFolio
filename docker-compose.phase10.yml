@@ -1,0 +1,105 @@
+# Isolated Phase 10 full-stack Docker integration & ARQ crash/recovery environment.
+# Uses its own Compose project name, network, volume, credentials, and loopback ports.
+# NEVER touches production or local dev containers.
+
+name: jarvis-phase10-e2e
+
+services:
+  p10-postgres:
+    image: pgvector/pgvector:0.8.7-pg17
+    environment:
+      POSTGRES_USER: jarvis_p10_admin
+      POSTGRES_PASSWORD: jarvis_p10_local_only_pw
+      POSTGRES_DB: jarvis_p10
+    volumes:
+      - jarvis_p10_pg_data:/var/lib/postgresql/data
+    networks:
+      - jarvis-p10-net
+    ports:
+      - "127.0.0.1:5440:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jarvis_p10_admin -d jarvis_p10"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  p10-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - jarvis-p10-net
+    ports:
+      - "127.0.0.1:6390:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  p10-api:
+    image: ${PHASE10_BACKEND_IMAGE:-jarvis-staging-api}
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql+asyncpg://jarvis_p10_admin:jarvis_p10_local_only_pw@p10-postgres:5432/jarvis_p10
+      DATABASE_URL_SYNC: postgresql://jarvis_p10_admin:jarvis_p10_local_only_pw@p10-postgres:5432/jarvis_p10
+      REDIS_URL: redis://p10-redis:6379/0
+      AUTH_SECRET: phase10-local-test-secret-do-not-use-in-prod-1234567890
+      ADMIN_EMAIL: p10-admin@example.test
+      ADMIN_PASSWORD: phase10-local-only-password
+      JOB_RUNNER_TOKEN: phase10-local-runner-token
+      # Intentionally leave the 4 Agent-First V2 flags UNSET so we verify code defaults ON.
+    volumes:
+      - ./backend/app:/app/app:ro
+      - ./backend/alembic:/app/alembic:ro
+    networks:
+      - jarvis-p10-net
+    ports:
+      - "127.0.0.1:8010:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    depends_on:
+      p10-postgres:
+        condition: service_healthy
+      p10-redis:
+        condition: service_healthy
+
+  p10-worker:
+    image: ${PHASE10_BACKEND_IMAGE:-jarvis-staging-api}
+    command: ["arq", "app.browser.worker.WorkerSettings"]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql+asyncpg://jarvis_p10_admin:jarvis_p10_local_only_pw@p10-postgres:5432/jarvis_p10
+      DATABASE_URL_SYNC: postgresql://jarvis_p10_admin:jarvis_p10_local_only_pw@p10-postgres:5432/jarvis_p10
+      REDIS_URL: redis://p10-redis:6379/0
+      AUTH_SECRET: phase10-local-test-secret-do-not-use-in-prod-1234567890
+      JOB_RUNNER_TOKEN: phase10-local-runner-token
+      JARVIS_TASK_HEARTBEAT_SECONDS: "5"
+      JARVIS_AGENT_MAX_BACKGROUND_SECONDS: "120"
+      # Intentionally leave the 4 Agent-First V2 flags UNSET so we verify code defaults ON.
+    volumes:
+      - ./backend/app:/app/app:ro
+      - ./backend/alembic:/app/alembic:ro
+    networks:
+      - jarvis-p10-net
+    depends_on:
+      p10-postgres:
+        condition: service_healthy
+      p10-redis:
+        condition: service_healthy
+
+volumes:
+  jarvis_p10_pg_data:
+
+networks:
+  jarvis-p10-net:
+    driver: bridge

@@ -541,7 +541,11 @@ async def _drain_legacy_swarm_run(
     *,
     session_maker: async_sessionmaker[AsyncSession] | None = None,
 ) -> dict[str, Any]:
-    """Compatibility drain strictly for `v1` rollback or in-flight pre-cutover running steps."""
+    """Compatibility drain strictly for `JARVIS_AGENT_RUNTIME=v1` rollback or in-flight legacy rows.
+
+    Retirement condition: delete once production has zero `DurableTaskRun` steps with
+    `status='running'` created prior to the V2 cutover and `v1` rollback window closes.
+    """
     run_id = run.id
     scope = AccountScope(tenant_id=run.tenantId, owner_id=run.ownerId)
     maker = session_maker

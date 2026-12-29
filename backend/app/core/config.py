@@ -160,10 +160,10 @@ class Settings(BaseSettings):
         default=14, ge=1, le=90, alias="JARVIS_EVENT_RETENTION_DAYS"
     )
     jarvis_composio_enabled: bool = Field(default=False, alias="JARVIS_COMPOSIO_ENABLED")
-    jarvis_context_manager_v2: bool = Field(default=False, alias="JARVIS_CONTEXT_MANAGER_V2")
+    jarvis_context_manager_v2: bool = Field(default=True, alias="JARVIS_CONTEXT_MANAGER_V2")
     jarvis_interpretation_repair: bool = Field(default=False, alias="JARVIS_INTERPRETATION_REPAIR")
-    jarvis_dynamic_catalog_mode: str = Field(default="off", alias="JARVIS_DYNAMIC_CATALOG_MODE")
-    jarvis_dynamic_mcp_enabled: bool = Field(default=False, alias="JARVIS_DYNAMIC_MCP_ENABLED")
+    jarvis_dynamic_catalog_mode: str = Field(default="on", alias="JARVIS_DYNAMIC_CATALOG_MODE")
+    jarvis_dynamic_mcp_enabled: bool = Field(default=True, alias="JARVIS_DYNAMIC_MCP_ENABLED")
     mcp_allow_localhost: bool = Field(default=False, alias="MCP_ALLOW_LOCALHOST")
     jarvis_agent_max_replans: int = Field(default=2, ge=0, le=5, alias="JARVIS_AGENT_MAX_REPLANS")
     jarvis_agent_max_specialist_depth: int = Field(
