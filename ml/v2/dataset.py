@@ -76,6 +76,9 @@ def load_bundle(path, locked_test=()):
     prompt_split = {}
     families = {}
     locked = {norm(r["prompt"]) for r in locked_test}
+    locked_ids = {r["id"] for r in locked_test}
+    locked_families = {r["family"] for r in locked_test}
+
     with zipfile.ZipFile(path) as z:
         for part in PARTS:
             raw = z.read(part)
@@ -116,7 +119,7 @@ def load_bundle(path, locked_test=()):
                 if r["family"] in families and families[r["family"]] != part:
                     raise ValueError("family leakage")
                 families[r["family"]] = part
-                if part != "test.jsonl" and key in locked:
+                if key in locked or r["id"] in locked_ids or r["family"] in locked_families:
                     raise ValueError("locked holdout leakage")
                 target = parse_output(r["suite"], canonical(r["target"]))
                 if r["suite"] == "direct" and (
@@ -147,6 +150,12 @@ def load_bundle(path, locked_test=()):
         ok, reason = gate(summarize(splits[part], perfect))
         if not ok:
             raise ValueError(f"evaluation coverage/labels invalid: {part}: {reason}")
+    if locked_test:
+        ok, reason = gate(summarize(locked_test, {r["id"]: canonical(r["target"]) for r in locked_test}))
+        if not ok:
+            raise ValueError(f"invalid locked holdout: {reason}")
+        if len(locked_ids) != len(locked_test):
+            raise ValueError("duplicate locked holdout IDs")
     return m, splits
 
 
