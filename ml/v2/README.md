@@ -1,12 +1,12 @@
 # JARVIS Core V2 — dataset, Colab, release and deployment
 
-The old v1 model is unqualified (10/136 strict checks passed in the T4 diagnostic run). **The active model pointer is blocked by default.** This pipeline is a new candidate lifecycle, not proof that v2 has been trained or beats cloud. All existing approval, privacy, provider and writes policies remain authoritative.
+The old v1 model is unqualified; the first V2 run also failed intent qualification. The recovery recipe is not yet GPU-qualified. **The active model pointer is blocked by default.** This pipeline is a new candidate lifecycle, not proof that v2 has been trained or beats cloud. All existing approval, privacy, provider and writes policies remain authoritative.
 
 ## 1. Run Colab
 
-Open [the V2 notebook](../notebooks/train_jarvis_core_v2.ipynb) with Google Colab, pick **T4 GPU**, then run all cells. The initial bundle is [here](../datasets/v2/jarvis-core-v2-dataset-20261229T123000Z.zip) and uploaded to Drive at `MyDrive/jarvis-core-ml/datasets-v2/jarvis-core-v2-dataset-20261229T123000Z.zip`.
+Open [the V2 notebook](../notebooks/train_jarvis_core_v2.ipynb) with Google Colab, pick **T4 GPU**, then run all cells. For recovery, generate a new immutable ZIP with the command below and place it in `MyDrive/jarvis-core-ml/datasets-v2/`. Do not overwrite the original failed-run bundle.
 
-- Training: 5,717 synthetic examples (4,793 intent and 924 direct), 144 validation, 204 held-out test; six language labels. These are authored template/slot variations and small factual/dialogue tasks, not 5,717 independently human-reviewed conversations. Many examples share patterns; scores are diagnostic.
+- Recovery training: 3,851 synthetic examples (2,927 intent and 924 direct), 144 unchanged validation, 204 unchanged held-out test; six language labels. The new notebook embeds a separate 192-row fixed diagnostic set (120 intent, 72 direct), not the dataset test. These are authored template/slot variations and small factual/dialogue tasks, not independently human-reviewed conversations. Many examples share patterns; scores are diagnostic.
 - Fresh QLoRA from **Qwen/Qwen3-1.7B**, pinned immutable Hugging Face revision saved per recipe. The FP16 merge reloads that same base. No Unsloth model-identifier mismatch.
 - Two epochs, FP16, NF4, adapter rank 16, response-only masked loss, dynamic padding, default microbatch 4 × gradient accumulation 8. Increase batch only on a fresh labeled experiment if VRAM headroom exists. No CPU inference fallback.
 - Run ID derives from archive SHA, reproducible recipe, code hash and package versions. The first run pins the base; subsequent unchanged runs resume or reuse a complete candidate. Changing the dataset, code, package version or run label creates a new run. Completed checkpoint directories are copied to Drive, the last two retained. A new runtime with a different CUDA/PyTorch stack is a new recipe; do not mix checkpoints.
@@ -35,7 +35,7 @@ Each line uses the compact task format (the notebook builds the exact system pro
 {"id":"example-direct-id","family":"arithmetic-train","suite":"direct","prompt":"11 + 9? Only the number.","target":{"schema_version":"local.direct.v2","language":"en","reply":"20"},"accepted":["20"]}
 ```
 
-No executable tool calls, receipts, credentials, arbitrary authorization or conversation-history leakage. Use family-based splits, distinct test prompts/entities and review translated labels. The loader rejects duplicate IDs, exact prompt cross-split leakage, family cross-split leakage and locked test leakage. Near-duplicate paraphrase leakage still requires semantic review. Direct acceptance answers are explicit strings, not substring patterns. Validation/test must have at least 60 cases per suite, 10 per language and exact valid targets. The initial fixed diagnostic test also runs on every future candidate. The source generator is deterministic at the row level:
+No executable tool calls, receipts, credentials, arbitrary authorization or conversation-history leakage. Use family-based splits, distinct test prompts/entities and review translated labels. The loader rejects duplicate IDs, exact prompt cross-split leakage, family cross-split leakage and locked test leakage. Near-duplicate paraphrase leakage still requires semantic review. Direct acceptance answers are explicit strings, not substring patterns. Validation/test must have at least 60 cases per suite, 10 per language and exact valid targets. The fixed independent diagnostic test also runs on every candidate using this notebook revision. The prior 204-row test stays unchanged for regression comparisons and production CPU checks. The source generator is deterministic at the row level:
 ```bash
 python ml/v2/build_dataset.py /tmp/jarvis-core-v2-dataset-20270101T000000Z.zip --timestamp 20270101T000000Z
 python ml/v2/build_notebook.py ml/notebooks/train_jarvis_core_v2.ipynb
@@ -100,3 +100,11 @@ python -m unittest discover -s ml/tests -p test_v2_pipeline_cpu.py
 cd backend && python -m unittest discover -s tests -p test_local_v2_serving.py
 ```
 Static notebook code validation, strict schema parity and mocked deployment/rollback tests run in CI/local. Real T4 training, real CUDA compile and production CPU/cloud benchmarks must be performed in their respective environments before any release approval.
+
+## Recovery workflow
+
+- Generate a fresh timestamped bundle: `python ml/v2/build_dataset.py jarvis-core-v2-dataset-20261230T050000Z.zip --timestamp 20261230T050000Z`.
+- The new training set reduces identical entity substitutions (24 to 8 per old template), adds authored multilingual contrast families for recall, vague requests, cancellation, reminders, constraints and direct conversation, and removes language-biased stride sampling of factual intent rows.
+- Set notebook `RUN_LABEL=intent-recovery`, choose the new dataset and leave public publishing **false**. The recipe identity prevents reuse of incompatible old adapters. The original run and checkpoints stay intact.
+- The T4 tokenizer preflight validates actual prompt and response tokens, supervised EOS and non-truncation; HF generation uses the same prompt tokenization, preserves raw outputs, distinguishes unfinished EOS, and binds caches to model/run identity. The training loss and semantic accuracy are separate.
+- Never add failed holdout prompts to training or change thresholds to pass. Keep the prior benchmark unchanged and the new diagnostic set distinct. These synthetic checks are not a substitute for independently reviewed multilingual examples, semantic clarification review, end-to-end CPU/cloud tests or production approval.
