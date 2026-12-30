@@ -207,10 +207,15 @@ def tokenizer(ctx):
     return tok
 
 
-def encode_row(tok, row, max_seq):
-    prefix = tok.apply_chat_template(
+def prompt_ids(tok, row):
+    """Single tokenization path used in training and evaluation."""
+    return list(tok.apply_chat_template(
         messages(row), tokenize=True, add_generation_prompt=True, enable_thinking=False
-    )
+    ))
+
+
+def encode_row(tok, row, max_seq):
+    prefix = prompt_ids(tok, row)
     # The exact inference prefix, followed by only the assistant content and EOS.
     answer = tok.encode(canonical(row["target"]), add_special_tokens=False) + [
         tok.eos_token_id
@@ -225,6 +230,32 @@ def encode_row(tok, row, max_seq):
         "attention_mask": [1] * len(ids),
         "labels": [-100] * len(prefix) + answer,
     }
+
+
+def token_preflight(tok, splits, locked, max_seq):
+    """Validate actual tokenizer and response-only supervision before GPU model load."""
+    report = {}
+    for name, rows in {**splits, "locked": locked}.items():
+        lengths, answers = [], []
+        for row in rows:
+            prefix = prompt_ids(tok, row)
+            encoded = encode_row(tok, row, max_seq)
+            labels = encoded["labels"]
+            if not prefix or labels[:len(prefix)] != [-100] * len(prefix):
+                raise ValueError("invalid prompt masking")
+            answer = labels[len(prefix):]
+            if answer[-1] != tok.eos_token_id or len(answer) < 2:
+                raise ValueError("missing supervised answer/EOS")
+            if answer != encoded["input_ids"][len(prefix):]:
+                raise ValueError("label/input mismatch")
+            if tok.decode(answer[:-1], skip_special_tokens=False) != canonical(row["target"]):
+                raise ValueError(f"target token roundtrip failed: {row['id']}")
+            lengths.append(len(encoded["input_ids"]))
+            answers.append(len(answer))
+        report[name] = {"count": len(rows), "max_sequence": max(lengths),
+                        "max_answer_tokens": max(answers),
+                        "min_answer_tokens": min(answers)}
+    return report
 
 
 def train(ctx):
@@ -254,6 +285,8 @@ def train(ctx):
         return adapter
     tok = tokenizer(ctx)
     tok.padding_side = "right"
+    write_json(run / "tokenization-preflight.json",
+               token_preflight(tok, ctx["splits"], ctx["locked"], cfg["max_seq"]))
     data = {
         k: Dataset.from_list(
             [encode_row(tok, r, cfg["max_seq"]) for r in ctx["splits"][k]]
@@ -433,21 +466,38 @@ def load_fp16(ctx):
     ).eval()
 
 
+def decode_completion(tok, ids):
+    """Do not silently strip special tokens or accept truncated generations."""
+    try:
+        stop = ids.index(tok.eos_token_id)
+    except ValueError:
+        return "", {"eos": False, "raw": tok.decode(ids, skip_special_tokens=False),
+                    "tokens": len(ids)}
+    raw = tok.decode(ids[:stop], skip_special_tokens=False)
+    return raw, {"eos": True, "raw": raw, "tokens": stop + 1}
+
+
 def evaluate_hf(ctx, model, tok, rows, name):
     torch = check_t4()
     run = ctx["run"]
     cache_file = run / f"{name}.predictions.json"
     row_hash = digest(rows)
+    # Bind cache to exact dataset, evaluation algorithm, base and adapter.
+    adapter_meta = run / "adapter-integrity.json"
+    identity = digest({"recipe": ctx["identity"], "eval": "token-ids-eos-v2",
+                       "model": name.split("-")[0],
+                       "adapter": sha_file(adapter_meta) if adapter_meta.exists() else None})
     if cache_file.exists():
         past = json.loads(cache_file.read_text())
-        if past.get("row_hash") == row_hash and len(past.get("predictions", {})) == len(
-            rows
-        ):
+        if (past.get("row_hash") == row_hash and past.get("identity") == identity
+                and set(past.get("predictions", {})) == {r["id"] for r in rows}
+                and set(past.get("diagnostics", {})) == {r["id"] for r in rows}):
             print("Using saved", name)
             return past["predictions"], past["performance"]
     tok.padding_side = "left"
     ordered = sorted(rows, key=lambda r: (r["suite"], len(r["prompt"])))
     pred = {}
+    diagnostics = {}
     sizes = []
     i = 0
     batch = ctx["config"]["eval_batch"]
@@ -458,22 +508,14 @@ def evaluate_hf(ctx, model, tok, rows, name):
         subset = ordered[i : i + batch]
         subset = [r for r in subset if r["suite"] == subset[0]["suite"]]
         try:
-            texts = [
-                tok.apply_chat_template(
-                    messages(r),
-                    tokenize=False,
-                    add_generation_prompt=True,
-                    enable_thinking=False,
-                )
-                for r in subset
-            ]
-            enc = tok(
-                texts, padding=True, add_special_tokens=False, return_tensors="pt"
+            enc = tok.pad(
+                [{"input_ids": prompt_ids(tok, r)} for r in subset],
+                padding=True, return_attention_mask=True, return_tensors="pt"
             ).to("cuda")
             with torch.inference_mode():
                 out = model.generate(
                     **enc,
-                    max_new_tokens=160 if subset[0]["suite"] == "intent" else 96,
+                    max_new_tokens=256 if subset[0]["suite"] == "intent" else 128,
                     do_sample=False,
                     pad_token_id=tok.pad_token_id,
                     eos_token_id=tok.eos_token_id,
@@ -482,12 +524,8 @@ def evaluate_hf(ctx, model, tok, rows, name):
             suffix = out[:, enc.input_ids.shape[1] :]
             for r, seq in zip(subset, suffix):
                 values = seq.tolist()
-                tokens += len(values)
-                # Reject a response that did not finish the EOS within limit.
-                if tok.eos_token_id not in values:
-                    pred[r["id"]] = ""
-                else:
-                    pred[r["id"]] = tok.decode(values, skip_special_tokens=True)
+                pred[r["id"]], diagnostics[r["id"]] = decode_completion(tok, values)
+                tokens += diagnostics[r["id"]]["tokens"]
             sizes.append(len(subset))
             i += len(subset)
             del enc, out, suffix
@@ -500,12 +538,14 @@ def evaluate_hf(ctx, model, tok, rows, name):
     print()
     perf = {
         "seconds": round(time.perf_counter() - t0, 2),
-        "generated_token_slots": tokens,
+        "generated_tokens": tokens,
+        "missing_eos": sum(not d["eos"] for d in diagnostics.values()),
         "batch_min": min(sizes),
         "batch_max": max(sizes),
     }
     write_json(
-        cache_file, {"row_hash": row_hash, "predictions": pred, "performance": perf}
+        cache_file, {"row_hash": row_hash, "identity": identity, "predictions": pred,
+                     "diagnostics": diagnostics, "performance": perf}
     )
     return pred, perf
 
