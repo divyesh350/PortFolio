@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from contracts import LANGS, canonical, digest, norm, parse_output
+from recovery_examples import RECOVERY, LOCKED
 
 # One independently authored scenario family per row, parallel localized prompts.
 # Placeholders are neutral scenario entities, not accounts or real personal data.
@@ -1064,7 +1065,9 @@ def dialogue_rows():
 
 
 def build():
-    train = intent_rows(SCENARIOS, TOPICS, "train") + edu_rows()
+    # Reduce entity-only repeats; diversify semantic templates instead.
+    train = intent_rows(SCENARIOS, TOPICS[:8], "train") + edu_rows()
+    train += intent_rows(RECOVERY, TOPICS[8:16], "recovery")
     # deterministic 3x40 distinct arithmetic pairs plus capitals.
     rng = random.Random(412)
     pairs = []
@@ -1094,7 +1097,7 @@ def build():
                 "clarification": None,
             },
         }
-        for r in direct[::2]
+        for r in direct
     ]
     train += direct + dialogue_rows()
     # Validation templates are disjoint from locked test families. Train prompt
@@ -1215,6 +1218,15 @@ def build():
     return train, val, test
 
 
+def locked_holdout():
+    """Distinct from all ZIP partitions; fixed for this notebook revision."""
+    rows = intent_rows(LOCKED, ["Fjord", "Summit"], "locked")
+    rows += math_rows("locked", [(0, 203 + i, 31 + i) for i in range(4)]
+                      + [(1, 222 + i, 44 + i) for i in range(4)]
+                      + [(2, 31 + i, 5 + i) for i in range(4)])
+    return rows
+
+
 def write_bundle(path, dataset_id=None):
     train, val, test = build()
     allrows = train + val + test
@@ -1238,7 +1250,7 @@ def write_bundle(path, dataset_id=None):
         "format": "jarvis.dataset.v2",
         "dataset_id": f"jarvis-core-v2-{created}",
         "created_at": created,
-        "provenance": "synthetic authored multilingual templates; not human-reviewed; no personal data; test families separate",
+        "provenance": "synthetic multilingual contrast families; not independently human-reviewed; no personal data; test families separate",
         "publication_safe": True,
         "counts": {k: len(v.splitlines()) for k, v in parts.items()},
         "sha256": {k: hashlib.sha256(v).hexdigest() for k, v in parts.items()},
