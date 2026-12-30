@@ -8,7 +8,7 @@ import json
 import zlib
 from pathlib import Path
 
-from build_dataset import build
+from build_dataset import locked_holdout
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -38,7 +38,7 @@ def create(path):
         "dataset.py": source(HERE / "dataset.py"),
         "pipeline.py": source(HERE / "pipeline.py"),
     }
-    payload = {"modules": modules, "locked_test": build()[2]}
+    payload = {"modules": modules, "locked_test": locked_holdout()}
     raw = json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode()
@@ -51,7 +51,7 @@ def create(path):
 
 1. Select **Runtime → Change runtime type → T4 GPU**.
 2. Your initial dataset is in `MyDrive/jarvis-core-ml/datasets-v2/`. Future uploads use the same folder: `jarvis-core-v2-dataset-YYYYMMDDTHHMMSSZ.zip`. Each ZIP needs manifest + train, validation and test JSONL (see repo docs).
-3. Configure cell 1. **Run all**. The notebook picks the newest valid manifest timestamp and resumes the matching run in Drive. A new dataset gets a new immutable run.
+3. Configure cell 1. **Run all**. The notebook picks the newest valid manifest timestamp and resumes the matching run in Drive. A new dataset gets a new immutable run. Use the recovery dataset ZIP, not the failed run snapshot.
 4. GitHub release is optional until you add the Colab secret `JARVIS_GITHUB_TOKEN` and enable public publishing. Your repository is **public**; weights trained on private data must not be published.
 5. If HF quality fails, the notebook stops before expensive CUDA compilation. A successful GGUF candidate is still **not production certified**.
 
@@ -61,7 +61,7 @@ Progress and reports: `MyDrive/jarvis-core-ml/runs-v2/<dataset-id>-<recipe-hash>
             """# @title 1. Configuration
 DRIVE_ROOT = "/content/drive/MyDrive/jarvis-core-ml" # @param {type:"string"}
 DATASET_ID_OVERRIDE = "" # @param {type:"string"}
-RUN_LABEL = "default" # @param {type:"string"}
+RUN_LABEL = "intent-recovery" # @param {type:"string"}
 EPOCHS = 2 # @param {type:"integer"}
 TRAIN_BATCH = 4 # @param {type:"integer"}
 GRAD_ACCUM = 8 # @param {type:"integer"}
@@ -111,6 +111,9 @@ payload=json.loads(raw)
 for name,content in payload["modules"].items():
     (CODE/name).write_text(content,encoding="utf-8")
 sys.path.insert(0,str(CODE))
+# Avoid stale imports when re-running the notebook after a code change.
+for module in ("pipeline", "dataset", "contracts"):
+    sys.modules.pop(module, None)
 import pipeline as pipe
 pipe.check_t4()
 ctx=pipe.prepare(DRIVE_ROOT,CACHE,payload["locked_test"],"{h}",
@@ -138,7 +141,7 @@ else:
             True,
         ),
         cell(
-            "## 5. Evaluate the pinned original model and fine-tuned merged model\nValidation, current dataset test and locked diagnostic holdout. Every required field must validate; incorrect/missing/truncated responses fail. No dataset-test examples are used for gradient updates. A format or quality failure blocks conversion."
+            "## 5. Evaluate the pinned original model and fine-tuned merged model\nValidation, current dataset test and a distinct fixed diagnostic holdout. Raw completions and EOS status are saved. Every required field must validate; incorrect/missing/truncated responses fail. No dataset-test examples are used for gradient updates. A format or quality failure blocks conversion."
         ),
         cell(
             """# @title 5. Evaluate and merge
