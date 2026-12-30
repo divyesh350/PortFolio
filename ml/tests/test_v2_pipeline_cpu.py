@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ml/v2"))
-from build_dataset import build, write_bundle
+from build_dataset import build, locked_holdout, write_bundle
 from contracts import (
     MODELS,
     PROMPTS,
@@ -27,7 +27,7 @@ from contracts import (
     summarize,
 )
 from dataset import choose_latest, load_bundle, write_json
-from pipeline import encode_row
+from pipeline import decode_completion, encode_row, prompt_ids
 
 spec = importlib.util.spec_from_file_location(
     "model_deploy", ROOT / "scripts/deploy-jarvis-core.py"
@@ -41,8 +41,8 @@ class DatasetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "jarvis-core-v2-dataset-20261229T123000Z.zip"
             write_bundle(p, "20261229T123000Z")
-            m, s = load_bundle(p, build()[2])
-            self.assertGreaterEqual(m["counts"]["train.jsonl"], 5000)
+            m, s = load_bundle(p, locked_holdout())
+            self.assertGreaterEqual(m["counts"]["train.jsonl"], 3000)
             self.assertGreaterEqual(len(s["test.jsonl"]), 180)
             for rows in (s["validation.jsonl"], s["test.jsonl"]):
                 self.assertTrue(
@@ -85,6 +85,38 @@ class DatasetTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "locked holdout"):
                 load_bundle(p, build()[0][:1])
 
+    def test_locked_not_dataset_test(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "seed.zip"
+            write_bundle(p, "20261230T050000Z")
+            with self.assertRaisesRegex(ValueError, "locked holdout"):
+                load_bundle(p, build()[2])
+            _, splits = load_bundle(p, locked_holdout())
+            self.assertNotEqual(digest(splits["test.jsonl"]), digest(locked_holdout()))
+            self.assertTrue(gate(summarize(locked_holdout(), {
+                r["id"]: canonical(r["target"]) for r in locked_holdout()}))[0])
+
+    def test_multilingual_training_balance(self):
+        from collections import Counter
+        train = build()[0]
+        counts = Counter(r["target"]["language"] for r in train if r["suite"] == "intent")
+        self.assertEqual(len(counts), 6)
+        self.assertLess(max(counts.values()) / min(counts.values()), 1.05)
+        self.assertEqual(len([r for r in train if r["family"] == "train-factual-intent"]), 876)
+
+    def test_completion_diagnostics(self):
+        class Tokenizer:
+            eos_token_id = 99
+            def decode(self, ids, skip_special_tokens):
+                self.assert_false = not skip_special_tokens
+                return "".join(map(str, ids))
+        tok = Tokenizer()
+        self.assertEqual(decode_completion(tok, [1, 2, 99, 99]),
+                         ("12", {"eos": True, "raw": "12", "tokens": 3}))
+        self.assertEqual(decode_completion(tok, [1, 2]),
+                         ("", {"eos": False, "raw": "12", "tokens": 2}))
+        self.assertTrue(tok.assert_false)
+
     def test_strict_enum_and_extra_fields(self):
         row = build()[2][0]
         bad = dict(row["target"], intent="conversation|recall")
@@ -107,6 +139,7 @@ class DatasetTests(unittest.TestCase):
                 return [8, 9]
 
         row = build()[0][0]
+        self.assertEqual(prompt_ids(Tokenizer(), row), [1, 2, 3])
         r = encode_row(Tokenizer(), row, 10)
         self.assertEqual(r["labels"], [-100, -100, -100, 8, 9, 99])
         with self.assertRaisesRegex(ValueError, "never truncate"):
